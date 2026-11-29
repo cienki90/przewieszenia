@@ -39,7 +39,8 @@ def test_dane_z_projektu_i_zapamietany_wt(tmp_path):
     p = P.wczytaj_projekt(f)
     assert p.stacje == ["05-1570", "05-0068"] and p.slupy == 39
     assert p.miejscowosci == "Stojadła, Mińsk Mazowiecki gm. Mińsk Mazowiecki"
-    assert p.wt == "65/RE-5/KŚ/2026" and p.rejon == "Mińsk Mazowiecki" and not p.uwagi
+    assert p.wt == "65/RE-5/KŚ/2026" and p.rejon == "Mińsk Mazowiecki"
+    assert p.uwagi == ["brak PPW - liczba słupów z zestawienia"]
     assert P.wt_zapisany(f) == "65/RE-5/KŚ/2026"              # zapisany w „projekt GeneratorNN.json”
     P.zapamietaj_wt(f, "70/RE-5/KŚ/2026")                     # poprawka ręczna wygrywa z opisem
     assert P.wczytaj_projekt(f).wt == "70/RE-5/KŚ/2026"
@@ -104,3 +105,39 @@ def test_okno_wyboru_poza_windows_zwraca_none(monkeypatch):
     from generator import wybor_folderow
     monkeypatch.setattr(wybor_folderow.sys, "platform", "linux")
     assert wybor_folderow.wybierz_foldery(None, "x") is None      # wtedy zwykłe askdirectory
+
+
+def _ppw(sciezka, wiersze):
+    d = docx.Document()
+    d.add_paragraph("Zestawienie zbiorcze słupów")
+    t = d.add_table(rows=1, cols=4)
+    for c, n in zip(t.rows[0].cells, ("Nr stacji", "Ilość słupów", "Długość", "Nr arkusza")):
+        c.text = n
+    for w in wiersze:
+        for c, v in zip(t.add_row().cells, w):
+            c.text = str(v)
+    d.save(sciezka)
+
+
+def test_liczba_slupow_z_ppw(tmp_path):
+    f = _projekt(tmp_path)
+    _ppw(f"{f}/opisy/PPW.docx", [("05-1570", 21, 800, 1), ("05-0068", 20, 700, 2), ("SUMA", 41, 1500, "")])
+    docx.Document().save(f"{f}/opisy/SN PPW.docx")             # PPW bez tabeli słupów - pomijane
+    p = P.wczytaj_projekt(f)
+    assert p.slupy == 41 and p.stacje == ["05-1570", "05-0068"]
+    assert p.uwagi == ["słupy z PPW (41), w zestawieniu 39"]
+
+
+def test_ppw_bez_zestawienia_i_bez_wiersza_suma(tmp_path):
+    f = _projekt(tmp_path)
+    import os
+    os.remove(f"{f}/zestawienie plan.xlsx")
+    _ppw(f"{f}/opisy/PPW miński.docx", [("05-1570", 12, 800, 1), ("05-0068", 5, 700, 2)])
+    p = P.wczytaj_projekt(f)
+    assert p.slupy == 17 and p.stacje == ["05-1570", "05-0068"] and not p.uwagi
+
+
+def test_bez_ppw_liczba_z_zestawienia(tmp_path):
+    f = _projekt(tmp_path)
+    p = P.wczytaj_projekt(f)
+    assert p.slupy == 39 and p.uwagi == ["brak PPW - liczba słupów z zestawienia"]

@@ -8,7 +8,9 @@ Dla każdego wskazanego folderu projektu jeden akapit:
   warunków technicznych nr <WT>.”
 
 Skąd dane (wszystko z folderu projektu):
-  * stacje i liczba słupów - „zestawienie <plan>.xlsx” (moduł Zestawienie),
+  * liczba słupów          - PPW projektu (tabela „Zestawienie zbiorcze słupów”, wiersz SUMA),
+                              a gdy PPW brak - „zestawienie <plan>.xlsx” (moduł Zestawienie),
+  * stacje                - „zestawienie <plan>.xlsx”, a gdy go brak - tabela z PPW,
   * miejscowości i gminy  - „rysunki stałe/…/zestawienie_stacji.xlsx” (moduł Rysunki stałe),
   * rejon                 - „<plan>.wt.json” (Generator WT), inaczej pole „rejon” podane ręcznie,
   * numer WT              - „projekt GeneratorNN.json”, a gdy go tam nie ma - z opisów/PPW (.docx).
@@ -174,6 +176,29 @@ def rejon_z_projektu(folder: str) -> str:
     return ""
 
 
+def ppw_projektu(folder: str):
+    """Gotowe PPW projektu: (plik, stacje, liczba słupów, inne_pliki) albo None.
+    Szuka .docx z „PPW” w nazwie (bez szablonów) w folderze i podfolderach do 2 poziomów
+    (opisy, opisy/opisy); wybiera najpłytszy, a z równie płytkich - najnowszy. Pliki bez tabeli
+    zbiorczej słupów (np. „SN PPW”) są pomijane."""
+    from . import ppw
+    pliki = []
+    for wzor in ("*.docx", os.path.join("*", "*.docx"), os.path.join("*", "*", "*.docx")):
+        for p in glob.glob(os.path.join(folder, wzor)):
+            n = os.path.basename(p).lower()
+            if "ppw" in n and "szablon" not in n and not n.startswith("~$"):
+                pliki.append(p)
+    pliki.sort(key=lambda p: (os.path.relpath(p, folder).count(os.sep), -os.path.getmtime(p)))
+    for i, p in enumerate(pliki):
+        t = ppw.wczytaj_tabele_ppw(p)
+        if t is not None:
+            glebokosc = os.path.relpath(p, folder).count(os.sep)
+            inne = [q for q in pliki[i + 1:] if os.path.relpath(q, folder).count(os.sep) == glebokosc
+                    and ppw.wczytaj_tabele_ppw(q) is not None]
+            return p, t[0], t[1], inne
+    return None
+
+
 def czy_folder_projektu(folder: str) -> bool:
     """Folder projektu: ma zestawienie słupów („zestawienie <plan>.xlsx”) albo plik projektu programu."""
     try:
@@ -212,8 +237,20 @@ def wczytaj_projekt(folder: str) -> Projekt:
         p.slupy = sum(n for _s, n, _d in stacje)
         if pominiete:
             p.uwagi.append("w zestawieniu są stacje bez nazwy: " + ", ".join(pominiete))
-    else:
-        p.uwagi.append("brak zestawienia słupów („zestawienie <plan>.xlsx”)")
+    z_ppw = ppw_projektu(folder)
+    if z_ppw:
+        plik, stacje_ppw, slupy_ppw, inne = z_ppw
+        if zest and p.slupy != slupy_ppw:
+            p.uwagi.append(f"słupy z PPW ({slupy_ppw}), w zestawieniu {p.slupy}")
+        p.slupy = slupy_ppw
+        if not p.stacje:
+            p.stacje = stacje_ppw
+        if inne:
+            p.uwagi.append(f"kilka PPW - liczba słupów z {os.path.basename(plik)}")
+    elif zest:
+        p.uwagi.append("brak PPW - liczba słupów z zestawienia")
+    if not zest and not z_ppw:
+        p.uwagi.append("brak zestawienia słupów („zestawienie <plan>.xlsx”) i PPW")
     zs = uklad.znajdz(folder, "ppw_zestawienie_stacji")
     if zs:
         p.miejscowosci = miejscowosci_z_rysunkow(zs, p.stacje or None)
