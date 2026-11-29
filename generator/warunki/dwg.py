@@ -130,6 +130,22 @@ def _bez_zmiennych_qt():
             os.environ.update(zapis)
 
 
+def warstwa_0_czarna(doc: Drawing) -> int | None:
+    """Warstwa 0 ma być czarna (ACI 7 - czarny na papierze). Mapy zasadnicze z ośrodków
+    geodezyjnych bywają z warstwą 0 w innym kolorze (np. 15), a wtedy na wydruku i w PDF
+    kolorowe wychodzi wszystko, co ma kolor „JakWarstwa” na 0. Zwraca stary kolor, gdy był
+    zmieniony, inaczej None. Stan włączenia warstwy zostaje bez zmian."""
+    if "0" not in doc.layers:
+        return None
+    lay = doc.layers.get("0")
+    stary = lay.color
+    if stary == 7 and not lay.dxf.hasattr("true_color"):
+        return None
+    lay.color = 7                       # właściwość ezdxf: zachowuje wyłączenie (ujemny kolor)
+    lay.dxf.discard("true_color")
+    return stary
+
+
 def wczytaj(plik: str | os.PathLike, oda: str | None = None) -> Drawing:
     if not jest_dwg(plik):
         return ezdxf.readfile(str(plik))
@@ -143,7 +159,9 @@ def wczytaj(plik: str | os.PathLike, oda: str | None = None) -> Drawing:
 
 
 def zapisz(doc: Drawing, plik: str | os.PathLike, oda: str | None = None) -> None:
-    """Zapis do DWG (wersja jak rysunek źródłowy) albo DXF - wg rozszerzenia pliku."""
+    """Zapis do DWG (wersja jak rysunek źródłowy) albo DXF - wg rozszerzenia pliku.
+    Warstwa 0 zawsze wychodzi czarna (warstwa_0_czarna)."""
+    warstwa_0_czarna(doc)
     if not jest_dwg(plik):
         doc.saveas(str(plik))
         return

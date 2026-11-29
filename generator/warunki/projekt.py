@@ -66,6 +66,7 @@ class Projekt:
         self.stan = stan.wczytaj(self.plik_stanu)
         self.tolerancja_analizy = self.cfg.tolerancja_slupa
         self.doc = dwg.wczytaj(self.plik, self.cfg.oda_sciezka or None)  # DWG albo DXF
+        stary_kolor_0 = dwg.warstwa_0_czarna(self.doc)   # od razu - także dla podglądu i PDF
         self.slupy, self.bledne_kliki = reader.wczytaj_slupy(self.doc, self.cfg)
         if not self.slupy:
             raise ValueError(f"Brak polilinii na warstwie '{self.cfg.warstwa_tele}'.")
@@ -73,6 +74,8 @@ class Projekt:
         self.opisanych_slupow = reader.przypisz_opisy_slupow(self.doc, self.slupy, self.cfg)
         self.numerow_w_sieci, o = reader.przypisz_numery_slupow(self.doc, self.slupy, self.cfg)
         self.ostrzezenia += o
+        if stary_kolor_0 is not None:
+            self.ostrzezenia.append(f"Warstwa 0 miała kolor {stary_kolor_0} - zmieniona na czarny.")
         try:
             self.epsg = geocoder.wykryj_epsg(self.slupy[0].x)
         except ValueError as e:
