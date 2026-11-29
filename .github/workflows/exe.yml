@@ -84,6 +84,7 @@ jobs:
       - name: Budowa exe
         run: >
           pyinstaller --onefile --windowed --name GeneratorNN
+          --icon "generator/grafika/ikona.ico"
           --add-data "przewieszenia baza.dxf;."
           --add-data "arkusze.dxf;."
           --add-data "szablon.dxf;."

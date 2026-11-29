@@ -1945,9 +1945,28 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:  # noqa: BLE001
             pass
+        try:                                   # pasek zadań: własna ikona zamiast ikony Pythona
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MMUI.PGEMaker")
+        except Exception:  # noqa: BLE001
+            pass
     root = tk.Tk()
+    ustaw_ikone(root)
     Aplikacja(root)
     root.mainloop()
+
+
+def ustaw_ikone(root) -> None:
+    """Ikona programu (logo PGE, ta sama co w panelu uruchamiania) - dla okna głównego i okien
+    potomnych. Brak pliku ikony nie przeszkadza w działaniu."""
+    katalog = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grafika")
+    try:
+        if sys.platform.startswith("win"):     # .ico ma kilka rozmiarów; NIE łączyć z iconphoto -
+            root.iconbitmap(default=os.path.join(katalog, "ikona.ico"))   # razem dają pustą ikonę
+        else:
+            root._ikona = tk.PhotoImage(file=os.path.join(katalog, "ikona.png"))
+            root.iconphoto(True, root._ikona)
+    except (tk.TclError, OSError):
+        pass
 
 
 if __name__ == "__main__":
