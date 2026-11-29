@@ -129,6 +129,32 @@ def wczytaj_miejscowosci(sciezka):
     return mapa, kolejnosc
 
 
+def wczytaj_tabele_ppw(sciezka):
+    """Z gotowego PPW (.docx) - tabela „Zestawienie zbiorcze słupów”: (stacje, liczba słupów).
+    Liczba słupów to wiersz SUMA, a gdy go brak - suma wierszy stacji. None, gdy w dokumencie
+    nie ma tej tabeli (np. „SN PPW”) albo pliku nie da się odczytać."""
+    _wymagaj_bibliotek()
+    try:
+        doc = docx.Document(sciezka)
+    except Exception:  # noqa: BLE001 - uszkodzony / zablokowany / nie-docx
+        return None
+    tb = _znajdz_tabele_zbiorcza(doc)
+    if tb is None:
+        return None
+    stacje, suma, razem = [], None, 0
+    for wiersz in tb.rows[1:]:
+        komorki = wiersz.cells
+        if len(komorki) < 2:
+            continue
+        nr, ilosc = komorki[0].text.strip(), komorki[1].text.strip()
+        if nr.upper() in ("SUMA", "RAZEM"):
+            suma = _int(ilosc)
+        elif nr:
+            stacje.append(nr)
+            razem += _int(ilosc)
+    return stacje, (suma if suma is not None else razem)
+
+
 def _int(v):
     try:
         return int(round(float(str(v).replace(",", ".").split()[0])))
