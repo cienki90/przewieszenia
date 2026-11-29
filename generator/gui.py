@@ -1981,7 +1981,16 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:  # noqa: BLE001
             pass
+    if sys.platform == "win32":  # własna ikona na pasku zadań zamiast ikony Pythona
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MMUI.PgeMaker")
+        except Exception:  # noqa: BLE001
+            pass
     root = tk.Tk()
+    _ikona = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grafika", "ikona.ico")
+    if os.path.exists(_ikona):
+        root.iconbitmap(default=_ikona)
     Aplikacja(root)
     root.mainloop()
 
