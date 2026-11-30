@@ -89,6 +89,26 @@ class TestOkno(unittest.TestCase):
             app._otworz_projekt(d, cicho=True)
             self.assertEqual((app.opisy_wt.get(), app.zakladki_wt.get()), ("45/RE-8/JZ/2026",) * 2)
 
+    def test_sortowanie_projektow_pisma(self):
+        from generator import pismo_zatwierdzajace as pz
+        z = self.app.pismo
+        z.projekty = [pz.Projekt("x/gm. Otwock", slupy=200, wt="50/RE-8/JZ/2026"),
+                      pz.Projekt("x/gm. Józefów", slupy=10, wt="49/RE-8/JZ/2026"),
+                      pz.Projekt("x/Ponurzyca", slupy=78, wt="9/RE-8/JZ/2026")]
+        with mock.patch.object(z, "_zapamietaj"):
+            z._sortuj("slupy")
+            self.assertEqual([p.slupy for p in z.projekty], [10, 78, 200])       # liczby jak liczby
+            z._sortuj("slupy")
+            self.assertEqual([p.slupy for p in z.projekty], [200, 78, 10])       # drugie kliknięcie - malejąco
+            self.assertTrue(z.tabela.heading("slupy", "text").endswith("▼"))
+            z._sortuj("wt")
+            self.assertEqual([p.wt[:2] for p in z.projekty], ["9/", "49", "50"])
+            z.tabela.selection_set("0")
+            z._przesun(1)
+            self.assertEqual(z.tabela.heading("wt", "text"), "Nr WT")           # ręczna zmiana - bez strzałki
+        z.projekty = []
+        z._pokaz()
+
     def test_plik_pzt_rysunkow_stalych(self):
         app = self.app
         app.we["orientacje"].set(self.szablon_a)
