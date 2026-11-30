@@ -73,6 +73,22 @@ class TestOkno(unittest.TestCase):
         self.assertEqual(app.we["obliczenia"].get(), "")
         self.assertEqual(app.we["numeracja"].get(), self.plan_b)
 
+    def test_numer_wt_nie_przechodzi_do_projektu_bez_numeru(self):
+        from generator import projekt
+        app = self.app
+        c = os.path.join(self.tmp.name, "C")
+        d = os.path.join(self.tmp.name, "D")
+        os.makedirs(c, exist_ok=True)
+        os.makedirs(d, exist_ok=True)
+        projekt.zapisz(c, {"wt_opisy": "", "wt_ppw": ""}, [])                  # projekt bez numeru WT
+        projekt.zapisz(d, {"wt_opisy": "", "wt_ppw": "45/RE-8/JZ/2026"}, [])   # numer tylko w jednym polu
+        app.opisy_wt.set("50/RE-8/JZ/2026")                                     # numer poprzedniego projektu
+        with mock.patch.object(app, "_zapisz_projekt"):
+            app._otworz_projekt(c, cicho=True)
+            self.assertEqual(app.opisy_wt.get(), "")
+            app._otworz_projekt(d, cicho=True)
+            self.assertEqual((app.opisy_wt.get(), app.zakladki_wt.get()), ("45/RE-8/JZ/2026",) * 2)
+
     def test_plik_pzt_rysunkow_stalych(self):
         app = self.app
         app.we["orientacje"].set(self.szablon_a)

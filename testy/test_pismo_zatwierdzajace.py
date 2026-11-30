@@ -141,3 +141,12 @@ def test_bez_ppw_liczba_z_zestawienia(tmp_path):
     f = _projekt(tmp_path)
     p = P.wczytaj_projekt(f)
     assert p.slupy == 39 and p.uwagi == ["brak PPW - liczba słupów z zestawienia"]
+
+
+def test_numer_wt_bez_ukosnika_i_rozbiezny_z_plikiem_projektu(tmp_path):
+    f = _projekt(tmp_path, wt_w_opisie="47RE-8/JZ/2026")                   # literówka w opisie
+    assert P.wt_z_opisow(f) == "47/RE-8/JZ/2026"
+    P.zapamietaj_wt(f, "50/RE-8/JZ/2026")                                   # inny numer w pliku projektu
+    p = P.wczytaj_projekt(f)
+    assert p.wt == "50/RE-8/JZ/2026"
+    assert "w opisach/PPW jest numer WT 47/RE-8/JZ/2026 - sprawdź" in p.uwagi

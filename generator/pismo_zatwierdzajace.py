@@ -31,8 +31,13 @@ from dataclasses import dataclass, field
 
 from . import uklad_projektu as uklad
 
-# 65/RE-5/KŚ/2026, 49/RE-8/JZ/2026
-RE_WT = re.compile(r"\b\d{1,4}\s*/\s*RE-\s*\d+\s*/\s*[A-ZĄĆĘŁŃÓŚŹŻ]{1,4}\s*/\s*\d{4}\b")
+# 65/RE-5/KŚ/2026, 49/RE-8/JZ/2026 - także z literówką bez ukośnika po numerze: „47RE-8/JZ/2026”
+RE_WT = re.compile(r"\b(\d{1,4})\s*/?\s*(RE-\s*\d+\s*/\s*[A-ZĄĆĘŁŃÓŚŹŻ]{1,4}\s*/\s*\d{4})\b")
+
+
+def numer_wt(m: re.Match) -> str:
+    """Znaleziony numer WT w postaci kanonicznej: „47/RE-8/JZ/2026”."""
+    return m.group(1) + "/" + re.sub(r"\s+", "", m.group(2))
 ZN_PROJEKTY, ZN_DATA, ZN_REJON, ZN_RAZEM = "*projekty*", "*data*", "*rejon*", "*razem*"
 MIESIACE = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia",
             "września", "października", "listopada", "grudnia")
@@ -145,7 +150,7 @@ def wt_z_opisow(folder: str) -> str:
     for p in pliki[:60]:
         m = RE_WT.search(_tekst_docx(p))
         if m:
-            return re.sub(r"\s+", "", m.group(0))
+            return numer_wt(m)
     return ""
 
 
@@ -257,6 +262,9 @@ def wczytaj_projekt(folder: str) -> Projekt:
     if not p.miejscowosci:
         p.uwagi.append("brak miejscowości (zestawienie_stacji.xlsx z Rysunków stałych)")
     p.wt = wt_z_projektu(folder)
+    w_opisach = wt_z_opisow(folder) if p.wt else ""
+    if w_opisach and w_opisach != p.wt:
+        p.uwagi.append(f"w opisach/PPW jest numer WT {w_opisach} - sprawdź")
     if not p.wt:
         p.uwagi.append("brak numeru WT - wpisz ręcznie")
     p.rejon = rejon_z_projektu(folder)
