@@ -300,6 +300,9 @@ class Aplikacja:
         pola = self._pola_projektu()
         self._podpiete.clear()
         self.pdf_folder.set("")                          # brak w starszym projekcie -> podpowiedź
+        zapisane = dane.get("pola") or {}
+        if not any(str(zapisane.get(f"wt_{m}") or "").strip() for m in MODULY_WT):
+            self.wt[MODULY_WT[0]].set("")      # projekt bez numeru WT nie dziedziczy numeru poprzedniego
         for k, wartosc in (dane.get("pola") or {}).items():
             if k.startswith("wt_") and k[3:] in MODULY_WT and not str(wartosc or "").strip():
                 continue                                   # wspólny numer WT: pusty wpis nie kasuje
