@@ -511,6 +511,11 @@ def _uruchom_kroki(opcje: Opcje) -> Wynik:
         log(f"\n=== {krok.upper()} ===")
         _POSTEP["log"], _POSTEP["pokazane"] = log, []       # wydruki modułu idą do logu na żywo
         try:
+            # słupy projektu względem WT - raz na uruchomienie, przed pierwszym krokiem, który
+            # tworzy numerację, zestawienie, rysunki albo dokumenty (dalej działa na tych słupach)
+            if (krok in ("numeracja", "przewieszenia", "zestawienie", "pzt", "opisy", "ppw")
+                    and plan.lower().endswith(".dxf")):
+                _sprawdz_zakres_wt(plan, opcje, sprawdzone_wt)
             if krok == "numeracja":
                 r = _krok_numeracja(plan, wyj["numeracja"])
             elif krok == "przewieszenia":
@@ -660,6 +665,18 @@ def _krok_obliczenia(zestawienie_plik: str, wyjscie: str, opcje: Opcje) -> Wynik
                       blad=None if ok else "Nie udało się wykonać obliczeń.")
 
 
+# ostatnie porównanie słupów projektu z WT, wg pliku WT (okno „Stan projektu” pokazuje wynik)
+OSTATNIE_SLUPY_WT: dict = {}
+
+
+def zapamietaj_slupy_wt(wynik) -> None:
+    OSTATNIE_SLUPY_WT[os.path.normcase(os.path.abspath(wynik.plik_wt))] = wynik
+
+
+def ostatnie_slupy_wt(wt_plik: str):
+    return OSTATNIE_SLUPY_WT.get(os.path.normcase(os.path.abspath(wt_plik))) if wt_plik else None
+
+
 def _sprawdz_zakres_wt(plan_slupow: str, opcje: Opcje, sprawdzone: set):
     """Przed krokiem korzystającym z WT (arkusze PZT, rysunki stałe): czy słupy z pliku WT to słupy
     tego planu. Wynik idzie do logu; przy wyraźnej niezgodności (np. WT z innego projektu) GUI pyta,
@@ -687,6 +704,21 @@ def _sprawdz_zakres_wt(plan_slupow: str, opcje: Opcje, sprawdzone: set):
             "Kontynuować mimo to?"):
         raise _Przerwano("Przerwano: zakres warunków technicznych (WT) nie pokrywa się z planem - "
                          "wskaż plik WT tego projektu.")
+    if pokrycie.niezgodne:
+        return                                  # inny projekt - lista słupów nic by nie wniosła
+    try:                                        # każdy ponumerowany słup musi mieć słup w WT
+        bez = mod_wt.slupy_bez_wt(plan_slupow, opcje.wt_plik)
+    except Exception as ex:  # noqa: BLE001 - kontrola nie blokuje pracy
+        log(f"UWAGA: nie udało się sprawdzić słupów względem WT ({ex}).")
+        return
+    log(bez.opis())
+    zapamietaj_slupy_wt(bez)
+    if bez.nadprogramowe and opcje.pytaj and not opcje.pytaj(
+            "Słupy bez pokrycia w WT",
+            bez.opis(maks=8) + "\n\nNa te słupy nie ma warunków technicznych - trafią do zestawienia, "
+            "PZT i PPW.\nKontynuować mimo to?"):
+        raise _Przerwano("Przerwano: w projekcie są słupy bez pokrycia w warunkach technicznych (WT) - "
+                         "usuń je z planu albo uzupełnij WT.")
 
 
 def _nazwy_csv_z_wt(plan_slupow: str, wt_plik: str, wyjscie_dir: str, log=print):

@@ -495,6 +495,11 @@ class Aplikacja:
                     try:
                         pokrycie = wt.pokrycie_wt(dxf, wt_plik)
                         raport.zakres_wt, raport.zakres_wt_zly = pokrycie.opis(), pokrycie.niezgodne
+                        if not pokrycie.niezgodne:          # każdy ponumerowany słup ma słup w WT?
+                            bez = wt.slupy_bez_wt(dxf, wt_plik)
+                            pipeline.zapamietaj_slupy_wt(bez)
+                            raport.zakres_wt += "\n" + bez.opis()
+                            raport.zakres_wt_zly = bool(bez.nadprogramowe)
                     except Exception as ex:  # noqa: BLE001 - kontrola dodatkowa
                         raport.zakres_wt = f"Zakres WT: nie udało się sprawdzić ({ex})."
                 self._kolejka_spr.put(raport)
@@ -525,7 +530,8 @@ class Aplikacja:
         tekst = ("Plan gotowy dla wszystkich modułów." if not niegotowe else
                  f"Plan: brakuje danych dla: {', '.join(niegotowe)} — szczegóły w „Przebiegu”.")
         if getattr(wynik, "zakres_wt_zly", False):
-            tekst += " UWAGA: plik WT nie pasuje do planu — szczegóły w „Przebiegu”."
+            tekst += (" UWAGA: plan i WT się nie zgadzają (inny plik WT albo słupy bez pokrycia w WT) — "
+                      "szczegóły w „Przebiegu”.")
         self.status.configure(text=tekst)
 
     def _projekt_przy_uruchomieniu(self, plik):

@@ -45,6 +45,8 @@ def przetworz(dxf, wyjscie=None):
     for ob in sorted(obwody, key=lambda o: (o['stacja'], o['nr_obwodu'])):
         raport.append('   %-14s obw %d:  %3d słupów' % (ob['stacja'], ob['nr_obwodu'],
                                                         len(ob['slupy'])))
+    for opis in _samotne(model, obwody):
+        raport.append('   UWAGA: ' + opis)
     if ile_slupow < len(model.slupy):
         raport.append('   UWAGA: %d słupów nie trafiło do żadnego obwodu:'
                       % (len(model.slupy) - ile_slupow))
@@ -53,6 +55,20 @@ def przetworz(dxf, wyjscie=None):
     for poziom, opis, _ in log:
         raport.append('   [%s] %s' % (poziom, opis))
     return wynik, '\n'.join(raport)
+
+
+def _samotne(model, obwody):
+    """Ponumerowane słupy bez połączenia z siecią !tele ani wymiarem - zwykle zabłąkany znacznik
+    "1" przy stacji; taki słup trafia do zestawienia, PZT i PPW, choć linii do niego nie ma."""
+    opisy = []
+    for ob in sorted(obwody, key=lambda o: (o['stacja'], o['nr_obwodu'])):
+        for i, nr in ob['slupy'].items():
+            if not model.polaczenia.get(i):
+                x, y = model.slupy[i]['p'][:2]
+                opisy.append('słup %s/%d nr %s ok. (%.1f, %.1f) nie leży na żadnej linii !tele - '
+                             'sprawdź, czy ma być w projekcie (zabłąkany znacznik "1"?).'
+                             % (ob['stacja'], ob['nr_obwodu'], nr, x, y))
+    return opisy
 
 
 def _diagnoza_nieobjetych(model, obwody):
