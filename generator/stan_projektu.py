@@ -160,6 +160,8 @@ class OknoStanu(tk.Toplevel):
                 else:
                     n = d.insert(wezel, "end", text=f"wynik: {opis}", values=("—", "jeszcze nie ma"), tags=("puste",))
                 self._klucze[n] = klucz
+            if klucz == "wt":
+                zle += self._wiersz_slupow_wt(wezel, klucz)
             if zle:
                 d.item(wezel, tags=("uwaga",), values=("", f"⚠ do sprawdzenia: {zle}"))
         self.b_wyczysc.configure(state="normal" if self._obce() else "disabled")
@@ -170,6 +172,26 @@ class OknoStanu(tk.Toplevel):
             self.naglowek.configure(text=f"Projekt: {folder}\n" + (
                 f"Pola do sprawdzenia: {len(problemy)} (plik spoza projektu albo nieistniejący)." if problemy
                 else "Wszystkie wskazane pliki istnieją i leżą w folderze projektu."))
+
+    def _wiersz_slupow_wt(self, wezel, klucz) -> int:
+        """Wynik ostatniego porównania słupów projektu z WT (z „Sprawdź plan” albo z przebiegu)."""
+        from . import pipeline
+        wt_plik = self.app.wt_plik.get().strip()
+        wynik = pipeline.ostatnie_slupy_wt(wt_plik)
+        if not wt_plik:
+            return 0
+        if wynik is None:
+            opis, tag, tekst = "nie sprawdzano - „Sprawdź plan”", "puste", "—"
+        elif wynik.nadprogramowe:
+            opis, tag = f"⚠ BEZ POKRYCIA W WT: {len(wynik.nadprogramowe)}", "blad"
+            tekst = "; ".join(s.etykieta for s in wynik.nadprogramowe[:5])
+        else:
+            opis, tag = "zgodne z WT", ""
+            tekst = f"w projekcie {wynik.slupow}, w WT {wynik.slupow_wt}" + (
+                f", niewykorzystane w WT: {len(wynik.niewykorzystane)}" if wynik.niewykorzystane else "")
+        n = self.drzewo.insert(wezel, "end", text="Słupy projektu a WT", values=(tekst, opis), tags=(tag,))
+        self._klucze[n] = klucz
+        return 1 if tag == "blad" else 0
 
     def _obce(self):
         """[(moduł, pole, zmienna)] - pola z plikami spoza folderu projektu (także wybrane ręcznie)."""

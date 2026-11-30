@@ -204,6 +204,33 @@ def ppw_projektu(folder: str):
     return None
 
 
+def plik_wt_projektu(folder: str) -> str:
+    """Plik WT (zestawienie słupów z warunków): wskazany w pliku projektu, a gdy go tam nie ma
+    albo nie istnieje - „*_uproszczona.xls(x)” / „*_rozbudowana.xlsx” w folderze projektu."""
+    from . import projekt
+    pola = (projekt.wczytaj(folder) or {}).get("pola") or {}
+    p = str(pola.get("wt_plik") or "").strip()
+    if p and os.path.isfile(p):
+        return p
+    for wzor in ("*_uproszczona.xls*", "*_rozbudowana.xlsx"):
+        pliki = sorted(glob.glob(os.path.join(folder, wzor)), key=os.path.getmtime, reverse=True)
+        if pliki:
+            return pliki[0]
+    return ""
+
+
+def slupow_w_wt(folder: str) -> int | None:
+    """Liczba słupów w pliku WT projektu (None - brak pliku albo nie da się go odczytać)."""
+    plik = plik_wt_projektu(folder)
+    if not plik:
+        return None
+    try:
+        from . import wt
+        return len(wt.wczytaj_wt(plik))
+    except Exception:  # noqa: BLE001 - kontrola dodatkowa, nie blokuje pisma
+        return None
+
+
 def czy_folder_projektu(folder: str) -> bool:
     """Folder projektu: ma zestawienie słupów („zestawienie <plan>.xlsx”) albo plik projektu programu."""
     try:
@@ -256,6 +283,10 @@ def wczytaj_projekt(folder: str) -> Projekt:
         p.uwagi.append("brak PPW - liczba słupów z zestawienia")
     if not zest and not z_ppw:
         p.uwagi.append("brak zestawienia słupów („zestawienie <plan>.xlsx”) i PPW")
+    w_wt = slupow_w_wt(folder)
+    if w_wt is not None and p.slupy > w_wt:
+        p.uwagi.append(f"UWAGA: słupów w projekcie ({p.slupy}) więcej niż w WT ({w_wt}) - "
+                       "słupy bez warunków? („Sprawdź plan” wskaże które)")
     zs = uklad.znajdz(folder, "ppw_zestawienie_stacji")
     if zs:
         p.miejscowosci = miejscowosci_z_rysunkow(zs, p.stacje or None)

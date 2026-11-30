@@ -502,3 +502,99 @@ def pokrycie_wt(dxf_path, wt_path, tol=5.0) -> PokrycieWT:
         wynik.slupy_wt = len(slupy_wt)
     wynik.wt_poza = [s for s in slupy_wt if w_planie((s.x, s.y)) is None]
     return wynik
+
+
+# ---------------------------------------------------------------------------
+# Słupy projektu (ponumerowane) bez pokrycia w WT
+# ---------------------------------------------------------------------------
+@dataclass
+class Nadprogramowy:
+    """Ponumerowany słup projektu, przy którym nie ma żadnego słupa z WT."""
+    stacja: str
+    obwod: int
+    nr: str
+    x: float
+    y: float
+    najblizszy_wt: str = ""         # numer najbliższego słupa WT
+    odleglosc: float = 0.0          # do najbliższego słupa WT [m]
+    poza_liniami: bool = False      # słup bez połączenia z linią !tele (samotny znacznik)
+
+    @property
+    def etykieta(self) -> str:
+        return f"{self.stacja} obw. {self.obwod} słup {self.nr}"
+
+
+@dataclass
+class SlupyBezWT:
+    """Porównanie słupów, które dostały numer (trafiają do zestawienia, PZT i PPW), ze słupami WT.
+
+    Nadprogramowy słup (w projekcie, a nie w WT) to błąd - na taki słup nie ma warunków.
+    Słup WT nieużyty w projekcie to zwykle świadoma rezygnacja - tylko informacja."""
+    plik_wt: str
+    tol: float
+    slupow: int = 0                                     # ponumerowanych słupów projektu
+    slupow_wt: int = 0
+    nadprogramowe: list = field(default_factory=list)   # [Nadprogramowy]
+    niewykorzystane: list = field(default_factory=list) # [SlupWT]
+
+    def opis(self, maks: int = 20) -> str:
+        linie = []
+        if self.nadprogramowe:
+            linie.append(f"!!! UWAGA: SŁUPY BEZ POKRYCIA W WT ({len(self.nadprogramowe)}) - "
+                         "w projekcie, a nie ma ich w warunkach technicznych !!!")
+            for s in self.nadprogramowe[:maks]:
+                linie.append(f"    {s.etykieta:28} x={s.x:.1f} y={s.y:.1f}  (najbliższy słup WT: "
+                             f"nr {s.najblizszy_wt or '?'}, {s.odleglosc:.0f} m)"
+                             + ("  - poza liniami !tele" if s.poza_liniami else ""))
+            if len(self.nadprogramowe) > maks:
+                linie.append(f"    … i {len(self.nadprogramowe) - maks} więcej")
+        linie.append(f"Słupy projektu a WT ({os.path.basename(self.plik_wt)}): w projekcie {self.slupow}, "
+                     f"w WT {self.slupow_wt}, bez pokrycia w WT {len(self.nadprogramowe)}")
+        if self.niewykorzystane:
+            pk = [f"nr {s.nr or '?'}" + (f" {s.miejscowosc}" if s.miejscowosc else "")
+                  + (f" ({s.ulica})" if s.ulica else "") for s in self.niewykorzystane[:maks]]
+            linie.append(f"  słupy WT niewykorzystane w projekcie ({len(self.niewykorzystane)}): "
+                         + "; ".join(pk) + ("; …" if len(self.niewykorzystane) > maks else ""))
+        return "\n".join(linie)
+
+
+def slupy_bez_wt(dxf_path, wt_path, tol=5.0) -> SlupyBezWT:
+    """Numeruje słupy planu tak jak moduł Numeracja i sprawdza, czy każdy ponumerowany słup ma
+    słup WT w promieniu `tol` m (współrzędne WT pochodzą z tych samych słupów - zwykle < 1 m)."""
+    try:
+        from .numeruj_slupy.model import wczytaj as _wczytaj_model
+        from .numeruj_slupy.numeracja import numeruj as _numeruj
+    except ImportError:
+        from numeruj_slupy.model import wczytaj as _wczytaj_model
+        from numeruj_slupy.numeracja import numeruj as _numeruj
+    slupy_wt = wczytaj_wt(wt_path)
+    model = _wczytaj_model(dxf_path)
+    obwody, _log = _numeruj(model)
+    wynik = SlupyBezWT(wt_path, tol)
+    projekt = []                                        # (indeks, stacja, obwód, numer)
+    for ob in obwody:
+        for i, nr in ob["slupy"].items():
+            projekt.append((i, ob["stacja"], ob["nr_obwodu"], str(nr)))
+    wynik.slupow = len(projekt)
+    if not projekt:
+        wynik.slupow_wt = len(slupy_wt)
+        return wynik
+    pkt = [_Pkt(*model.slupy[i]["p"][:2]) for i, *_ in projekt]
+    # skoroszyt z kilkoma numerami WT: liczą się arkusze, które mają słupy tego projektu
+    w_projekcie = _szukacz(pkt, tol)
+    arkusze = {s.arkusz for s in slupy_wt}
+    trafione = {s.arkusz for s in slupy_wt if w_projekcie((s.x, s.y)) is not None}
+    if len(arkusze) > 1 and trafione:
+        slupy_wt = [s for s in slupy_wt if s.arkusz in trafione]
+    wynik.slupow_wt = len(slupy_wt)
+    w_wt = _szukacz(slupy_wt, tol)
+    for (i, st, obw, nr), p in zip(projekt, pkt):
+        if w_wt((p.x, p.y)) is not None:
+            continue
+        najbl = min(slupy_wt, key=lambda s: math.hypot(s.x - p.x, s.y - p.y), default=None)
+        wynik.nadprogramowe.append(Nadprogramowy(
+            st, obw, nr, p.x, p.y, najbl.nr if najbl else "",
+            math.hypot(najbl.x - p.x, najbl.y - p.y) if najbl else 0.0,
+            poza_liniami=not model.polaczenia.get(i)))
+    wynik.niewykorzystane = [s for s in slupy_wt if w_projekcie((s.x, s.y)) is None]
+    return wynik
