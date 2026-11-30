@@ -217,13 +217,25 @@ class Zadanie:
         except (OSError, ValueError):
             return {"stan": "nowe"}
 
+    _blokada_stanu = threading.Lock()       # zapis z wątku zadania i z żądań HTTP naraz
+
     def zapisz_stan(self, **zmiany):
-        s = self.stan()
-        s.update(zmiany)
-        tmp = self.plik_stanu + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(s, f, ensure_ascii=False)
-        os.replace(tmp, self.plik_stanu)
+        with Zadanie._blokada_stanu:
+            s = self.stan()
+            s.update(zmiany)
+            tmp = self.plik_stanu + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(s, f, ensure_ascii=False)
+            # Windows: zamiana pliku, który ktoś akurat czyta (strona odpytuje stan) kończy się
+            # „Access denied” - czytanie trwa chwilę, więc ponawiamy
+            for proba in range(50):
+                try:
+                    os.replace(tmp, self.plik_stanu)
+                    return
+                except PermissionError:
+                    if proba == 49:
+                        raise
+                    time.sleep(0.02)
 
     def pliki_wynikowe(self) -> list:
         """Pliki utworzone lub zmienione przez moduł (wejście bez zmian się nie liczy)."""
