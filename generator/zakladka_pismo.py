@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -19,10 +20,17 @@ KOLUMNY = (("projekt", "Projekt", 170), ("miejscowosci", "Miejscowości (gminy)"
 EDYTOWALNE = ("miejscowosci", "stacje", "slupy", "wt")
 
 
+def klucz_naturalny(tekst) -> list:
+    """Sortowanie „po ludzku”: liczby w tekście jak liczby (2 < 10, „9/RE…” < „49/RE…”), bez wielkości liter."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t.casefold())
+            for t in re.split(r"(\d+)", str(tekst)) if t]
+
+
 class ZakladkaPismo:
     def __init__(self, app):
         self.app = app
         self.projekty: list[pz.Projekt] = []
+        self._sortowanie: tuple[str, bool] | None = None     # (kolumna, malejąco) - ostatnie kliknięcie
         self.rejon = tk.StringVar(value=app.ust.get("pismo_rejon", ""))
         self.miejscowosc = tk.StringVar(value=app.ust.get("pismo_miejscowosc", ""))
         self.szablon = tk.StringVar(value=app.ust.get("pismo_szablon", ""))
@@ -45,7 +53,7 @@ class ZakladkaPismo:
         ramka.pack(fill="x")
         self.tabela = ttk.Treeview(ramka, columns=[k for k, _t, _w in KOLUMNY], show="headings", height=8)
         for k, t, w in KOLUMNY:
-            self.tabela.heading(k, text=t)
+            self.tabela.heading(k, text=t, command=lambda k=k: self._sortuj(k))
             self.tabela.column(k, width=w, stretch=k in ("miejscowosci", "uwagi"))
         self.tabela.pack(side="left", fill="x", expand=True)
         sb = ttk.Scrollbar(ramka, orient="vertical", command=self.tabela.yview)
@@ -95,6 +103,25 @@ class ZakladkaPismo:
         if not self.rejon.get().strip():
             self.rejon.set(next((p.rejon for p in self.projekty if p.rejon), ""))
 
+    def _sortuj(self, kolumna: str):
+        """Kliknięcie nagłówka: sortowanie rosnąco, kolejne kliknięcie tej samej kolumny - malejąco.
+        Zmienia kolejność projektów, więc i akapitów w piśmie (▲ ▼ dalej pozwalają poprawić ręcznie)."""
+        malejaco = self._sortowanie == (kolumna, False)
+        i = [k for k, _t, _w in KOLUMNY].index(kolumna)
+        self.projekty.sort(key=lambda p: klucz_naturalny(self._wiersz(p)[i]), reverse=malejaco)
+        self._sortowanie = (kolumna, malejaco)
+        for k, t, _w in KOLUMNY:
+            self.tabela.heading(k, text=t + ((" ▼" if malejaco else " ▲") if k == kolumna else ""))
+        self._pokaz()
+        self._zapamietaj()
+
+    def _wyczysc_sortowanie(self):
+        """Ręczna zmiana kolejności / nowy projekt na końcu - lista nie jest już posortowana."""
+        if self._sortowanie:
+            self._sortowanie = None
+            for k, t, _w in KOLUMNY:
+                self.tabela.heading(k, text=t)
+
     def _zapamietaj(self):
         self.app.ust["pismo_foldery"] = [p.folder for p in self.projekty]
         self.app.ust["pismo_rejon"] = self.rejon.get().strip()
@@ -112,6 +139,7 @@ class ZakladkaPismo:
         except Exception as ex:  # noqa: BLE001 - uszkodzony plik projektu: pokaż, nie przerywaj
             p = pz.Projekt(folder, uwagi=[f"błąd odczytu: {ex}"])
         self.projekty.append(p)
+        self._wyczysc_sortowanie()
         self._pokaz()
         if zapisz:
             self._zapamietaj()
@@ -163,6 +191,7 @@ class ZakladkaPismo:
             return
         i = sel[0]
         self.projekty[i], self.projekty[i + o] = self.projekty[i + o], self.projekty[i]
+        self._wyczysc_sortowanie()
         self._pokaz()
         self.tabela.selection_set(str(i + o))
         self._zapamietaj()
