@@ -578,8 +578,8 @@ def wypelnij_tabelke(encje, wartosci: dict[str, str | None], log=None) -> None:
             _ustaw_mtext(e, wartosc)
 
 
-def _wysrodkuj_w_komorce(e, encje) -> None:
-    """Przesuwa tekst (wyrównany do środka) na środek komórki między pionowymi liniami."""
+def _granice_komorki(e, encje) -> tuple[float | None, float | None]:
+    """x lewej i prawej pionowej linii tabelki wokół punktu wstawienia tekstu."""
     x, y = e.dxf.insert.x, e.dxf.insert.y
     pionowe = []
     for g in encje:
@@ -592,19 +592,59 @@ def _wysrodkuj_w_komorce(e, encje) -> None:
         for a, b in odc:
             if abs(a.x - b.x) < 0.01 and min(a.y, b.y) <= y <= max(a.y, b.y):
                 pionowe.append(a.x)
-    lewa = max((v for v in pionowe if v < x), default=None)
-    prawa = min((v for v in pionowe if v > x), default=None)
+    return (max((v for v in pionowe if v < x), default=None),
+            min((v for v in pionowe if v > x), default=None))
+
+
+def _wysrodkuj_w_komorce(e, encje) -> None:
+    """Przesuwa tekst (wyrównany do środka) na środek komórki między pionowymi liniami."""
+    lewa, prawa = _granice_komorki(e, encje)
     if lewa is not None and prawa is not None and e.dxf.attachment_point in (2, 5, 8):
-        e.dxf.insert = ((lewa + prawa) / 2, y, e.dxf.insert.z)
+        e.dxf.insert = ((lewa + prawa) / 2, e.dxf.insert.y, e.dxf.insert.z)
+
+
+MARGINES_KOMORKI = 0.8      # odstęp tekstu od pionowych linii tabelki [mm]
+
+
+def _szerokosc_tekstu(e) -> float:
+    """Szerokość tekstu MTEXT zmierzona tym samym rysowaniem, którym powstaje PDF
+    (pogrubienie i czcionka z kodów formatu w tekście)."""
+    from ezdxf.addons.drawing import Frontend, RenderContext
+    from ezdxf.addons.drawing.recorder import Recorder
+    rec = Recorder()
+    Frontend(RenderContext(e.doc), rec).draw_entities([e])
+    bb = rec.player().bbox()
+    return bb.size.x if bb.has_data else 0.0
+
+
+def nie_lam_etykiet(encje) -> None:
+    """Krótkie teksty tabelki bez szerokości (np. „Nr rysunku:”) rysowanie PDF łamało na dwie linie
+    (zmiana czcionki w tekście + szerokość 0) - wtedy wchodziły na linię nad polem. Spacje poza
+    kodami formatu stają się nierozdzielające (\\~): jedna linia tak samo w AutoCAD i w PDF."""
+    from ezdxf.tools.text_size import mtext_size
+    for e in encje:
+        if (e.dxftype() != "MTEXT" or e.dxf.get("width", 0) or "\\P" in e.text
+                or " " not in e.plain_text().strip()):
+            continue
+        if mtext_size(e).total_height > e.dxf.char_height * 1.5:
+            e.text = re.sub(r"(\\[fF][^;]*;)| ", lambda m: m.group(1) or "\\~", e.text)
 
 
 def ustaw_branze(encje, wysokosc: float) -> None:
+    """Tekst pola „Branża:”: wysokość z ustawień, zmniejszona gdy tekst nie mieści się w komórce.
+    Zwężenie znaków (\\W) jest usuwane - rysowanie PDF go nie zna i tekst wychodził za ramkę."""
     mt = [e for e in encje if e.dxftype() == "MTEXT"]
     e = pole_tabelki(mt, "Branża")
     if e is None:
         return
     e.dxf.char_height = wysokosc
-    e.text = re.sub(r"\\H[\d.]+x?;", "", e.text)
+    e.text = re.sub(r"\\[HW][\d.]+x?;", "", e.text)
+    lewa, prawa = _granice_komorki(e, encje)
+    if lewa is not None and prawa is not None:
+        miejsce = prawa - lewa - 2 * MARGINES_KOMORKI
+        szer = _szerokosc_tekstu(e)
+        if szer > miejsce > 0:
+            e.dxf.char_height = round(wysokosc * miejsce / szer, 2)
     _wysrodkuj_w_komorce(e, encje)
 
 
@@ -699,6 +739,7 @@ def dodaj_uklady(doc: Drawing, szablon_doc: Drawing, szablon: SzablonUkladu,
         ujednolic_teksty(doc, encje)
         if wysokosc_branzy:
             ustaw_branze(encje, wysokosc_branzy)
+        nie_lam_etykiet(encje)
         bloki |= {e.dxf.name for e in encje if e.dxftype() == "INSERT"}
         vp = uk.add_viewport(center=szablon.vp_srodek, size=(w, h),
                              view_center_point=(ark.x0 + ark.szer / 2, ark.y0 + ark.wys / 2),
