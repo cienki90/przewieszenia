@@ -521,7 +521,11 @@ class Projekt:
             raise ValueError("Plik numeracji nie ma arkuszy 1:1000 - włącz arkusze przy "
                              "zapisie DXF.")
         return _pdf.eksportuj_uklady(self.doc, wyjscie, nazwy,
-                                     warstwa_numeracji=self.cfg.warstwa_numeracji, log=log)
+                                     warstwa_numeracji=self.cfg.warstwa_numeracji, log=log,
+                                     folder_odnosnikow=self.plik.parent if self.plik else None,
+                                     oda=self.cfg.oda_sciezka or None,
+                                     # na wydruku z warunków: linie !tele, numeracja i mapa
+                                     tylko_warstwy={self.cfg.warstwa_tele, self.cfg.warstwa_numeracji})
 
     def zapisz_orientacje_pdf(self, wyjscie: Path, log=print) -> int:
         """Zapisuje plan orientacyjny do PDF (po jednym arkuszu 0.A, 0.B, … na stronę).

@@ -351,8 +351,91 @@ def _proces_pomocniczy(plik_zadania: str) -> int:
     return 0
 
 
+MAKS_ZAGNIEZDZENIE = 3       # odnośnik w odnośniku… - tyle poziomów dociągamy
+
+
+def _sciezka_odnosnika(sciezka: str, folder: Path) -> Path | None:
+    """Plik odnośnika zewnętrznego: ścieżka zapisana w rysunku (bezwzględna albo względem folderu
+    rysunku, np. „.\\mapa.dwg”, „..\\..\\!STACJE TRAFO\\trafo.dwg”), a gdy jej nie ma - plik
+    o tej nazwie w folderze rysunku."""
+    sciezka = (sciezka or "").strip()
+    if not sciezka or ":" in sciezka and not re.match(r"^[A-Za-z]:", sciezka):   # np. „Acad:XRef”
+        return None
+    p = Path(sciezka.replace("\\", os.sep))
+    for kandydat in ((p if p.is_absolute() else folder / p), folder / p.name):
+        if kandydat.is_file():
+            return kandydat.resolve()
+    return None
+
+
+def z_odnosnikami(doc: Drawing, folder: Path | None, oda: str | None = None, log=None,
+                  tylko_warstwy=None) -> Drawing:
+    """Kopia rysunku do PDF z wczytaną treścią odnośników zewnętrznych (XREF), np. mapy zasadniczej
+    podpiętej jako odnośnik. W samym rysunku blok odnośnika jest pusty - AutoCAD dociąga plik sam,
+    a rysowanie PDF widzi tylko pusty blok. Oryginał zostaje bez zmian (odnośnik nadal odnośnikiem).
+
+    tylko_warstwy - gdy podane, w modelu kopii zostają tylko obiekty tych warstw i mapa (odnośniki
+                    zewnętrzne poza warstwami stacji „…trafo…”); układy papieru (ramka, tabelka,
+                    legenda) bez zmian. Gdy nie ma czego zmieniać - zwraca ten sam dokument."""
+    import ezdxf
+    from ezdxf import xref
+
+    from . import dwg
+
+    def odnosniki(d):
+        return [b for b in d.blocks if b.block.is_xref and not len(b)]
+    if not tylko_warstwy and (folder is None or not odnosniki(doc)):
+        return doc
+    nazwy_odnosnikow = {b.name for b in doc.blocks if b.block.is_xref}
+    with tempfile.TemporaryDirectory(prefix="wt_xref_") as tmp:
+        plik = Path(tmp) / "kopia.dxf"
+        stara_nazwa = doc.filename
+        try:
+            doc.saveas(plik)
+        finally:
+            doc.filename = stara_nazwa               # saveas przestawia nazwę dokumentu - przywróć
+        kopia = ezdxf.readfile(plik)
+    if tylko_warstwy:
+        zostaw = set(tylko_warstwy)
+        msp = kopia.modelspace()
+        for e in list(msp):
+            mapa = (e.dxftype() == "INSERT" and e.dxf.name in nazwy_odnosnikow
+                    and "trafo" not in e.dxf.layer.lower())
+            if e.dxf.layer not in zostaw and not mapa:
+                msp.delete_entity(e)
+    pominiete = set() if folder is not None else {b.name for b in odnosniki(kopia)}
+    for _ in range(MAKS_ZAGNIEZDZENIE):
+        do_wczytania = [b for b in odnosniki(kopia) if b.name not in pominiete]
+        if not do_wczytania:
+            break
+        for blok in do_wczytania:
+            sciezka = blok.block.dxf.get("xref_path", "")
+            zrodlo = _sciezka_odnosnika(sciezka, Path(folder))
+            if not any(i.dxf.name == blok.name for i in kopia.query("INSERT")) and not any(
+                    i.dxf.name == blok.name for b in kopia.blocks for i in b.query("INSERT")):
+                pominiete.add(blok.name)                # odnośnik nigdzie nie wstawiony - nie wczytuj
+                continue
+            if zrodlo is None:
+                pominiete.add(blok.name)
+                if log and not sciezka.startswith("Acad:"):
+                    log(f"PDF: nie znaleziono pliku odnośnika „{blok.name}” ({sciezka}) - strony bez niego.")
+                continue
+            try:
+                blok.block.dxf.xref_path = str(zrodlo)      # tylko w kopii; embed sprawdza tę ścieżkę
+                xref.embed(blok, load_fn=lambda f, z=zrodlo: dwg.wczytaj(z, oda))
+                if log:
+                    log(f"PDF: wczytano odnośnik {zrodlo.name}")
+            except Exception as ex:  # noqa: BLE001 - brak odnośnika nie blokuje PDF
+                pominiete.add(blok.name)
+                if log:
+                    log(f"PDF: nie udało się wczytać odnośnika {zrodlo.name} ({ex}) - strony bez niego.")
+    return kopia
+
+
 def eksportuj_uklady(doc: Drawing, wyjscie: Path, nazwy=None, obrazy_tla=None,
-                     warstwa_numeracji: str | None = None, log=None, procesy: int | None = None) -> int:
+                     warstwa_numeracji: str | None = None, log=None, procesy: int | None = None,
+                     folder_odnosnikow: Path | None = None, oda: str | None = None,
+                     tylko_warstwy=None) -> int:
     """Zapisuje układy papieru 'doc' do jednego wielostronicowego PDF-u.
 
     nazwy             - lista nazw układów (kolejność stron); None = wszystkie poza 'Model'.
@@ -360,10 +443,16 @@ def eksportuj_uklady(doc: Drawing, wyjscie: Path, nazwy=None, obrazy_tla=None,
     warstwa_numeracji - gdy podana, numery na tej warstwie są pogrubiane w PDF.
     procesy           - liczba procesów rysujących strony; None = dobierz (patrz liczba_procesow),
                         1 = po kolei w tym procesie. Gdy pomocnik zawiedzie, strony rysowane są po kolei.
+    folder_odnosnikow - folder rysunku: odnośniki zewnętrzne (XREF, np. mapa) są wczytywane do kopii
+                        rysunku używanej tylko do PDF (oda - ścieżka ODA File Converter dla DWG).
+    tylko_warstwy     - w modelu na wydruku tylko te warstwy i mapa (patrz z_odnosnikami).
     Zwraca liczbę zapisanych stron.
     """
     import pymupdf
 
+    if folder_odnosnikow is not None or tylko_warstwy:
+        doc = z_odnosnikami(doc, Path(folder_odnosnikow) if folder_odnosnikow else None, oda, log,
+                            tylko_warstwy)
     nazwy = _nazwy_ukladow(doc, nazwy)
     if not nazwy:
         raise ValueError("Dokument nie ma układów papieru do zapisania w PDF.")
