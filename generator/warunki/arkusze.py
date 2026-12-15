@@ -120,6 +120,56 @@ def wczytaj_szablon(doc: Drawing, nazwa_ukladu: str) -> SzablonUkladu:
 LOGO_SZER = 150.0      # szerokość paska logotypów [mm papieru]
 LOGO_ODSTEP = 1.0      # odstęp od ramki [mm]
 WARSTWA_LOGO = "WT_logotypy"
+# Elementy arkuszy na własnych warstwach: w rysunku projektu warstwa 0 (albo inna o nazwie z szablonu)
+# bywa wyłączona, zamrożona lub bez wydruku i wtedy ramka czy tabelka nie drukowały się.
+WARSTWA_RAMKI = "WT_ramka"
+WARSTWA_TABELKI = "WT_tabelka"
+WARSTWA_LEGENDY = "WT_legenda"
+WARSTWA_RZUTNI = "WT_rzutnia"
+
+
+def warstwa_drukowalna(doc: Drawing, nazwa: str) -> str:
+    """Zakłada warstwę (kolor 7), a istniejącą włącza, odmraża i ustawia do wydruku."""
+    if nazwa not in doc.layers:
+        doc.layers.add(nazwa, color=7)
+    lay = doc.layers.get(nazwa)
+    lay.on()
+    lay.thaw()
+    lay.dxf.plot = 1
+    return nazwa
+
+
+def _przenies(e, warstwa: str, szablon_doc: Drawing) -> None:
+    """Zmienia warstwę elementu szablonu; wygląd „JakWarstwa” zapisuje w samym elemencie."""
+    stara = e.dxf.layer
+    if stara in szablon_doc.layers:
+        lay = szablon_doc.layers.get(stara)
+        if e.dxf.get("color", 256) == 256 and lay.color != 7:
+            e.dxf.color = lay.color
+        if e.dxf.get("lineweight", -1) == -1 and lay.dxf.get("lineweight", -3) != -3:
+            e.dxf.lineweight = lay.dxf.lineweight
+        if (e.dxf.get("linetype", "BYLAYER").upper() == "BYLAYER"
+                and lay.dxf.linetype.upper() != "CONTINUOUS" and lay.dxf.linetype in e.doc.linetypes):
+            e.dxf.linetype = lay.dxf.linetype
+    e.dxf.layer = warstwa
+
+
+def na_wlasne_warstwy(doc: Drawing, szablon_doc: Drawing, encje) -> None:
+    """Elementy arkusza wstawione z szablonu: tabelka, legenda (z zawartością bloku) i ramka na
+    warstwach WT_…. Niedrukowane linie konstrukcyjne szablonu zostają na swojej warstwie."""
+    for e in encje:
+        lay = szablon_doc.layers.get(e.dxf.layer) if e.dxf.layer in szablon_doc.layers else None
+        if lay is not None and not lay.dxf.get("plot", 1):
+            continue
+        if e.dxftype() == "INSERT":
+            cel = WARSTWA_LEGENDY
+            blok = doc.blocks.get(e.dxf.name)       # importer daje blokowi nową nazwę, gdy zajęta
+            for x in blok or ():
+                if x.dxf.layer != cel:
+                    _przenies(x, cel, szablon_doc)
+        else:
+            cel = WARSTWA_TABELKI if e.dxf.layer == "@Tabelka" else WARSTWA_RAMKI
+        _przenies(e, cel, szablon_doc)
 
 
 def dodaj_logo(doc: Drawing, uk, ramka, plik, szer: float = LOGO_SZER, odstep: float = LOGO_ODSTEP):
@@ -129,8 +179,7 @@ def dodaj_logo(doc: Drawing, uk, ramka, plik, szer: float = LOGO_SZER, odstep: f
         px, py = img.size
     wys = szer * py / px
     x1, y1 = ramka[2] - odstep, ramka[3] - odstep
-    if WARSTWA_LOGO not in doc.layers:
-        doc.layers.add(WARSTWA_LOGO, color=7)
+    warstwa_drukowalna(doc, WARSTWA_LOGO)
     nazwa = Path(plik).stem
     idef = next((d for d in doc.objects.query("IMAGEDEF")
                  if Path(d.dxf.filename).name == Path(plik).name), None)
@@ -724,9 +773,12 @@ def dodaj_uklady(doc: Drawing, szablon_doc: Drawing, szablon: SzablonUkladu,
     w, h = szablon.vp_rozmiar
     x0p, y0p = szablon.vp_srodek[0] - w / 2, szablon.vp_srodek[1] - h / 2
     styl = styl_arial(doc)
+    for nazwa in (WARSTWA_RAMKI, WARSTWA_TABELKI, WARSTWA_LEGENDY, WARSTWA_RZUTNI):
+        warstwa_drukowalna(doc, nazwa)
     bloki = set()
     for uk, ark in nowe:
         encje = [e for e in uk if e.dxftype() != "VIEWPORT"]
+        na_wlasne_warstwy(doc, szablon_doc, encje)
         wypelnij_tabelke(encje, {
             "Nr rysunku": ark.nazwa,
             "Skala": opis_skali(mianownik),
@@ -746,12 +798,13 @@ def dodaj_uklady(doc: Drawing, szablon_doc: Drawing, szablon: SzablonUkladu,
                              view_height=ark.wys)
         for k, v in szablon.vp_atrybuty.items():
             vp.dxf.set(k, v)
+        vp.dxf.layer = WARSTWA_RZUTNI
         if zamrozone:
             vp.frozen_layers = zamrozone
         if logo:
             dodaj_logo(doc, uk, szablon.ramka, logo)
         for i, t in enumerate(dodatkowe_teksty or []):
-            uk.add_mtext(t, dxfattribs={"char_height": 1.8, "style": styl, "layer": "0",
+            uk.add_mtext(t, dxfattribs={"char_height": 1.8, "style": styl, "layer": WARSTWA_RAMKI,
                                         "insert": (x0p + 3, y0p + 3 + i * 3)})
     for b in bloki:  # legenda itp.
         blk = doc.blocks.get(b)
