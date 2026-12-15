@@ -39,7 +39,9 @@ except ImportError:  # bezpośrednie uruchomienie: python generator/pzt.py
 WARSTWA_ZAKRES = "!trafo"           # poligony zasięgu stacji
 WARSTWA_TRASA = "!tele"             # trasa (wzorzec dopasowania wielu warstw: !tele*)
 WARSTWA_STACJA = "_mm trafo"        # multileadery "STACJA TRAFO <nr>"
-WARSTWA_RAMEK = "Defpoints"         # obrysy arkuszy w modelu
+WARSTWA_RAMEK = "PZT_obrysy"        # obrysy arkuszy w modelu (bez wydruku)
+# ramka, tabelka, legenda i rzutnie arkuszy - nie na „0”, bo w rysunku projektu bywa ona wyłączona
+WARSTWA_ARKUSZA = "PZT_arkusz"
 KOLOR_RAMEK = 4
 NAZWA_WZORCA = "a"                  # layout-wzorzec w pliku
 BLOKI_TABELKI = ("tabelka", "legenda")   # bloki tabelki/legendy w layoucie (strefa "zakazana")
@@ -1006,6 +1008,10 @@ def zapisz_arkusze(wejscie_sciezka, wyjscie_sciezka, arkusze, wzorzec_sciezka=No
         # przenieś poligony na warstwy stacji (zmiana kodu 8 w encjach modelu)
         secs["ENTITIES"] = _przenies_poligony(secs["ENTITIES"], uchwyt_poligonu_warstwa)
 
+    # --- własne warstwy elementów arkuszy ---
+    _zapewnij_warstwe(secs, WARSTWA_ARKUSZA, 7, True, nh)
+    _zapewnij_warstwe(secs, WARSTWA_RAMEK, KOLOR_RAMEK, False, nh)
+
     for i, ark in enumerate(arkusze):
         br = nh()
         lay_h = nh()
@@ -1032,6 +1038,8 @@ def zapisz_arkusze(wejscie_sciezka, wyjscie_sciezka, arkusze, wzorzec_sciezka=No
                     v = h
                 elif c == 330:
                     v = br
+                elif c == 8 and v.strip() == "0":
+                    v = WARSTWA_ARKUSZA
                 nd.append((c, v))
             if t == "VIEWPORT" and (get(d, 69) or "").strip() != "1":
                 nd = _ustaw_rzutnie(nd, cx, cy, ark.wys)
@@ -1076,7 +1084,7 @@ def zapisz_arkusze(wejscie_sciezka, wyjscie_sciezka, arkusze, wzorzec_sciezka=No
     secs["BLOCKS"] = secs.get("BLOCKS", []) + nowe_bloki
     secs["OBJECTS"] = _wstaw_layouty_i_slownik(secs["OBJECTS"], nowe_layouty, wpisy_slownika, wlasc_dict)
 
-    # obrysy arkuszy w modelu (Defpoints)
+    # obrysy arkuszy w modelu
     secs["ENTITIES"] = secs.get("ENTITIES", []) + _obrysy_modelu(arkusze, nh)
 
     # $HANDSEED
@@ -1293,6 +1301,31 @@ def _rekord_warstwy(handle, nazwa, props):
     return tagi
 
 
+def _zapewnij_warstwe(secs, nazwa, kolor, drukuj, nh):
+    """Zakłada warstwę, a istniejącą (np. z poprzedniego uruchomienia) włącza, odmraża i ustawia
+    jej wydruk."""
+    ents = split_entities(secs["TABLES"])
+    for i, (t, d) in enumerate(ents):
+        if t != "LAYER" or (_warstwa_nazwa(d) or "").lower() != nazwa.lower():
+            continue
+        nd = []
+        for c, v in d:
+            if c == 290:
+                continue
+            if c == 62:
+                v = f"{abs(int(v)):>6}"
+            elif c == 70:
+                v = f"{int(v) & ~1:>6}"                 # bit 1 = zamrożona
+            nd.append((c, v))
+            if c == 6 and not drukuj:
+                nd.append((290, "     0"))
+        ents[i] = (t, nd)
+        secs["TABLES"] = _join(ents)
+        return
+    props = [(62, f"{kolor:>6}"), (6, "Continuous")] + ([] if drukuj else [(290, "     0")])
+    secs["TABLES"] = _wstaw_warstwy(secs["TABLES"], [_rekord_warstwy(nh(), nazwa, props)])
+
+
 def _wstaw_warstwy(tables_tagi, nowe_warstwy):
     """Wstawia nowe rekordy LAYER przed ENDTAB tabeli LAYER i aktualizuje licznik 70."""
     ents = split_entities(tables_tagi)
@@ -1380,7 +1413,7 @@ def _wstaw_layouty_i_slownik(objects_tagi, nowe_layouty, wpisy, wlasc_dict):
 
 
 def _obrysy_modelu(arkusze, nh, model_owner="1F"):
-    """Prostokąty zasięgu arkuszy w modelu na warstwie Defpoints (kolor 4) + nazwa arkusza."""
+    """Prostokąty zasięgu arkuszy w modelu na warstwie WARSTWA_RAMEK (kolor 4) + nazwa arkusza."""
     tagi = []
     for a in arkusze:
         tagi += [(0, "LWPOLYLINE"), (5, nh()), (330, model_owner), (100, "AcDbEntity"),
