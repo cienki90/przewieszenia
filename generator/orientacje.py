@@ -1734,6 +1734,59 @@ class Options:
     file_pattern: str = "{nr}.dxf"
     plan_slupow: Path | None = None             # plan ze słupami - źródło miejscowości wiązanych po NUMERZE stacji
     zones_source: Path | None = None            # plik z zasięgami stacji (np. PZT) - dla szablonu bez stacji
+    pzt_plan: Path | None = None                # plan tras: zakresy i numery arkuszy PZT na planach stacji
+    pzt_wzorzec: Path | None = None             # osobny plik z layoutem-wzorcem „a” arkuszy PZT
+    pzt_zaklad: float | None = None             # wspólny odcinek arkuszy PZT [m] (None = domyślny PZT)
+    pzt_uklad: Path | None = None               # ręczny układ arkuszy PZT (None = obok planu)
+
+
+WARSTWA_ARKUSZY_PZT = "ORIENTACJA_arkusze PZT"   # zakresy arkuszy PZT z numerami (drukowana)
+KOLOR_ARKUSZY_PZT = 5                             # niebieski - jak obrysy arkuszy na planie do WT
+WYS_NUMERU_ARKUSZA_MM = 4.0                       # numer arkusza na wydruku [mm]
+
+
+def _dodaj_warstwe(doc: DxfDocument, nazwa: str, kolor: int, grubosc: int) -> None:
+    """Rekord warstwy w tablicy LAYER (gdy jej nie ma); istniejąca zostaje bez zmian."""
+    if any((e.get(2) or "").strip().upper() == nazwa.upper() for e in doc.query("LAYER")):
+        return
+    tab = next((e for e in doc.query("TABLE", section="TABLES") if (e.get(2) or "").strip() == "LAYER"), None)
+    if tab is None:
+        raise ValueError("Szablon nie ma tablicy warstw")
+    koniec = next(e for e in doc.entities if e.section == "TABLES" and e.start > tab.start and e.type == "ENDTAB")
+    doc.add_entity_before(koniec, [
+        (0, "LAYER"), (5, doc.new_handle()), (330, tab.handle), (100, "AcDbSymbolTableRecord"),
+        (100, "AcDbLayerTableRecord"), (2, nazwa), (70, "     0"), (62, f"{kolor:>6}"),
+        (6, "Continuous"), (370, f"{grubosc:>6}")])
+    licznik = tab.tag_indices(70)
+    if licznik:
+        doc.set_value(licznik[0], f"{int(doc.tags[licznik[0]][2]) + 1:>6}")
+
+
+def rysuj_arkusze_pzt(doc: DxfDocument, arkusze, skala: int) -> int:
+    """Zakresy arkuszy PZT (prostokąty) z numerami rysunku (2.1, 2.2, …) w modelu planu stacji,
+    na własnej warstwie. Zwraca liczbę narysowanych arkuszy."""
+    if not arkusze:
+        return 0
+    _dodaj_warstwe(doc, WARSTWA_ARKUSZY_PZT, KOLOR_ARKUSZY_PZT, 35)
+    model = {v: h for h, v in _nazwy_obiektow(doc).items()}.get(("BLOCK_RECORD", "*MODEL_SPACE"))
+    kotwica = next((e for e in doc.query(section="ENTITIES") if not e.paperspace), None)
+    if model is None or kotwica is None:
+        return 0
+    wys = WYS_NUMERU_ARKUSZA_MM * skala / 1000.0
+    for a in arkusze:
+        pts = [(a.x0, a.y0), (a.x0 + a.szer, a.y0), (a.x0 + a.szer, a.y0 + a.wys), (a.x0, a.y0 + a.wys)]
+        tagi = [(0, "LWPOLYLINE"), (5, doc.new_handle()), (330, model), (100, "AcDbEntity"),
+                (8, WARSTWA_ARKUSZY_PZT), (100, "AcDbPolyline"), (90, "        4"), (70, "     1")]
+        for x, y in pts:
+            tagi += [(10, float(x)), (20, float(y))]
+        doc.add_entity_before(kotwica, tagi)
+        cx, cy = a.srodek
+        doc.add_entity_before(kotwica, [
+            (0, "TEXT"), (5, doc.new_handle()), (330, model), (100, "AcDbEntity"),
+            (8, WARSTWA_ARKUSZY_PZT), (100, "AcDbText"), (10, float(cx)), (20, float(cy)), (30, 0.0),
+            (40, float(wys)), (1, a.nr_rys or a.nazwa), (72, "     1"), (11, float(cx)), (21, float(cy)),
+            (31, 0.0), (100, "AcDbText"), (73, "     2")])
+    return len(arkusze)
 
 
 def load_names_csv(path: Path) -> dict:
@@ -1807,6 +1860,7 @@ class Generator:
             cy = sum(p[1] for p in pts) / len(pts)
             self.punkt_slupow[st] = min(pts, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
         self.miejscowosci_stacji = {}       # {nr stacji: [(miejscowość, liczba słupów), ...]}
+        self.arkusze_pzt = self._arkusze_pzt()                     # {nr stacji: [Arkusz PZT, ...]}
         self._detect_table_texts()
         self.names = load_names_csv(opt.names_csv) if opt.names_csv else {}
         self.geocoder = self.basemap = None
@@ -1825,6 +1879,29 @@ class Generator:
                                            opt.user_agent or DEFAULT_USER_AGENT, log=log)
             self.basemap.error_log = opt.out_dir / "bledy_podkladu.log"
             self.basemap.refresh = opt.refresh_basemap
+
+    def _arkusze_pzt(self) -> dict:
+        """Arkusze PZT planu (te same co w kroku PZT), pogrupowane wg numeru stacji."""
+        opt = self.opt
+        if not opt.pzt_plan:
+            return {}
+        try:
+            from . import pzt as _pzt
+        except ImportError:  # bezpośrednie uruchomienie
+            import pzt as _pzt
+        try:
+            kw = {} if opt.pzt_zaklad is None else {"zaklad": opt.pzt_zaklad}
+            arkusze = _pzt.arkusze_planu(str(opt.pzt_plan), str(opt.pzt_wzorzec) if opt.pzt_wzorzec else None,
+                                         uklad=str(opt.pzt_uklad) if opt.pzt_uklad else None, **kw)
+        except Exception as exc:  # noqa: BLE001 - bez arkuszy PZT plany powstają jak dotąd
+            self.log(f"UWAGA: nie udało się ustalić arkuszy PZT ({exc}) - plany stacji bez zakresów arkuszy.")
+            return {}
+        wynik = {}
+        for a in arkusze:
+            wynik.setdefault(int(a.nr_stacji), []).append(a)
+        self.log(f"Zakresy arkuszy PZT na planach stacji: {len(arkusze)} arkuszy "
+                 f"({len(wynik)} stacji) z planu {Path(opt.pzt_plan).name}.")
+        return wynik
 
     def _slupy_stacji(self, dxf_path):
         """Zwraca {numer_stacji: [(x, y), ...]} - WSZYSTKIE słupy danej stacji.
@@ -2011,6 +2088,13 @@ class Generator:
         # wydruku w innej skali robił się nieczytelny
         if st.zone_poly is not None and st.zone_poly.handle and st.zone_poly.handle.upper() in doc.by_handle:
             _linia_ciagla(doc, H(st.zone_poly))
+
+        # zakresy i numery arkuszy PZT tej stacji
+        arkusze = self.arkusze_pzt.get(st.nr, [])
+        if arkusze and rysuj_arkusze_pzt(doc, arkusze, st.scale):
+            st.notes.append(f"arkusze PZT: {', '.join(a.nr_rys for a in arkusze)}")
+        elif self.arkusze_pzt:
+            st.notes.append("brak arkuszy PZT tej stacji")
 
         # 4) podkład mapowy
         base = opt.template.stem
@@ -2235,6 +2319,12 @@ def parse_args(argv=None):
     g.add_argument("--zasiegi", type=Path,
                    help="plik DXF z zasięgami stacji trafo (np. plik PZT: warstwy !trafo_<nr> + odnośniki "
                         "STACJA TRAFO) - dla szablonu bez stacji; domyślnie też źródło słupów (miejscowości)")
+    g.add_argument("--arkusze-pzt", type=Path,
+                   help="plan tras (DXF z !tele, !trafo i layoutem-wzorcem „a”) - na planach stacji rysowane są "
+                        "zakresy i numery arkuszy PZT (te same co w kroku PZT)")
+    g.add_argument("--pzt-wzorzec", type=Path, help="osobny plik z layoutem-wzorcem „a” arkuszy PZT")
+    g.add_argument("--pzt-zaklad", type=float, help="wspólny odcinek trasy sąsiednich arkuszy PZT [m]")
+    g.add_argument("--pzt-uklad", type=Path, help="ręczny układ arkuszy PZT (JSON z okna podglądu)")
 
     g = p.add_argument_group("podkład mapowy")
     g.add_argument("--bez-podkladu", action="store_true",
@@ -2335,6 +2425,7 @@ def main(argv=None) -> int:
         place_sources=tuple(a.zrodla_nazw.split(",")), verify_places=a.weryfikuj_nazwy,
         majority_place=a.nazwa_wg_wiekszosci, refresh_basemap=a.odswiez_podklad,
         names_csv=a.nazwy, plan_slupow=a.plan_slupow, zones_source=a.zasiegi,
+        pzt_plan=a.arkusze_pzt, pzt_wzorzec=a.pzt_wzorzec, pzt_zaklad=a.pzt_zaklad, pzt_uklad=a.pzt_uklad,
         only=only, keep_other_stations=a.zostaw_inne_stacje,
         zone_layer=a.warstwa_obrysow, table_block=a.blok_tabelki,
         place_phrase=a.fraza_miejscowosci, station_placeholder=a.znacznik_stacji,

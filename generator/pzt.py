@@ -1582,6 +1582,17 @@ def _ustal_miejscowosci(dxf, wt_plik, adresy, cache_dir, log):
     return miejscowosci_wg_stacji(dxf, adresy=adresy, cache_dir=cache_dir, log=log)
 
 
+def arkusze_planu(dxf, wzorzec=None, zaklad=ZAKLAD, uklad=None):
+    """Same arkusze PZT (bez zapisu i bez nazw miejscowości) - te same, które powstaną w kroku PZT:
+    rozkład automatyczny albo ręczny układ z pliku `uklad` (None = „<plan> - arkusze PZT.json”).
+    Dla rysunków stałych (zakresy i numery arkuszy na planie stacji)."""
+    cisza = lambda *a, **k: None  # noqa: E731
+    we = wczytaj(dxf, wzorzec)
+    reczny = {} if uklad is False else wczytaj_uklad(uklad or sciezka_ukladu(dxf), we.wzor_okno, log=cisza)
+    arkusze, _ostrz, _pol = zaplanuj(we, zaklad=zaklad, uklad=reczny, log=cisza)
+    return arkusze
+
+
 def przetworz(dxf, wyjscie=None, wzorzec=None, tylko=None, miejscowosci_stacji=None,
               adresy="uug,osm", cache_dir=None, wt_plik=None, zaklad=ZAKLAD, uklad=None, nazwy_reczne=None,
               log=print):
