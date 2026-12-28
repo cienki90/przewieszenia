@@ -53,7 +53,7 @@ def main(argv=None) -> int:
     ap.add_argument("--orientacja", type=int, choices=[10000, 25000],
                     help="utwórz plan orientacyjny w podanej skali")
     ap.add_argument("--szarosc", action="store_true", help="podkład w odcieniach szarości")
-    ap.add_argument("--podklad", choices=["osm", "gugik"], default="osm")
+    ap.add_argument("--podklad", choices=["bdot10k", "osm", "gugik"], default="bdot10k")
     ap.add_argument("--popraw-ulice", action="store_true",
                     help="niezgodne ulice zastąp nazwą najbliższej drogi (OSM)")
     ap.add_argument("--bez-geokodowania", action="store_true")

@@ -1,8 +1,8 @@
 """Podkład rastrowy do planu orientacyjnego.
 
-Źródło podstawowe: kafle OpenStreetMap (Web Mercator) - pobierane, sklejane
-i przeliczane do układu PL-2000 projektu. Źródło zapasowe: mapa topograficzna
-GUGiK (WMS, od razu w układzie 2000). Wynik: jeden plik JPG (kolor lub odcienie
+Źródło podstawowe: BDOT10k z Geoportalu (WMS, od razu w układzie PL-2000, szczegółowość i napisy
+dobrane do skali wydruku - jak we wtyczce ORIENTACJE dla GstarCAD). Do wyboru: kafle OpenStreetMap
+(Web Mercator, sklejane i przeliczane do PL-2000). Źródło zapasowe: mapa topograficzna GUGiK. Wynik: jeden plik JPG (kolor lub odcienie
 szarości) + plik georeferencji .jgw.
 """
 from __future__ import annotations
@@ -23,6 +23,22 @@ from shapely.geometry import Polygon, box
 
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 GUGIK_WMS = "https://mapy.geoportal.gov.pl/wss/service/img/guest/TOPO/MapServer/WMSServer"
+BDOT_WMS = "https://mapy.geoportal.gov.pl/wss/service/pub/guest/kompozycja_BDOT10k_WMS/MapServer/WMSServer"
+# wszystkie warstwy kompozycji BDOT10k w kolejności rysowania (z GetCapabilities)
+BDOT_WARSTWY = (
+    "RZab,TPrz,SOd2,SOd1,GNu2,GNu1,TKa2,TKa1,TPi2,TPi1,UTrw,TLes,RKr,RTr,ku7,ku6,ku5,ku4,ku3,ku2,ku"
+    "1,Mo,Pl3,Pl2,Pl1,kanOkr,rzOk,row,kan,rz,RowEt,kanEt,rzEt,WPow,Szu,LBrzN,LBrz,WPowEt,GrPol,Rez,"
+    "GrPK,GrPN,GrDz,GrGm,GrPo,GrWo,GrPns,PRur,ZbTA,BudCm,TerCm,BudSp,Szkl,Kap,SwNch,SwCh,BudZr,BudG"
+    "o,BudPWy,BudP2,BudP1,BudUWy,BudU,BudMWy,BudMJ,BudMW,Bzn,BHydA,BHydL,wyk,wa6,wa5,wa4,wa3,wa2,wa"
+    "1,IUTA,ObOrA,ObPL,Prom,PomL,MurH,PerA,PerL,Tryb,UTrL,LTra,LKNc,LKBu,LKWs,TSt,LKNelJ,LKNelD,LKN"
+    "elW,LKZelJ,LKZelD,LKZelW,Scz,Al,AlEt,Sch2,Sch1,DrDGr,DrLGr,JDrLNUt,JDLNTw,JDrZTw,JDrG,DrEk,JDr"
+    "Ek,AuBud,JAu,NazDr,NrDr,Umo,PPdz,Prze,TunK,TunD,Klad,MosK,MosD,UTrP,ObKom,InUTP,ZbTP,NazUl,ObO"
+    "rP,WyBT,LTel,LEle,ObPP,DrzPomP,e13,e12,e11,e10,e9,e8,e7,e6,e5,e4,e3,e2,e1,s19,s18,s17,s16,s15,"
+    "s14,s13,s12,s11,s10,s9,s8,s7,s6,s5,s4,s3,s2,s1"
+)
+BDOT_DPI = 600            # rozdzielczość wydruku, pod którą serwer dobiera grubość linii i napisy
+BDOT_MIN_PIKSEL = 0.05    # [m]
+BDOT_KAFEL = 4096         # największy obraz z jednego zapytania
 USER_AGENT = "GeneratorWT/1.0 (projektowanie sieci telekomunikacyjnych)"
 
 # Mapa zasadnicza (do interaktywnego widoku): EGiB (działki, budynki, numery) jako
@@ -39,7 +55,8 @@ R_ZIEMI = 6378137.0
 POL_OBW = math.pi * R_ZIEMI
 MAKS_PIKSELI = 60_000_000
 
-ATRYBUCJA = {"osm": "Podkład: © autorzy OpenStreetMap (openstreetmap.org/copyright)",
+ATRYBUCJA = {"bdot10k": "Podkład: BDOT10k © GUGiK (geoportal.gov.pl)",
+             "osm": "Podkład: © autorzy OpenStreetMap (openstreetmap.org/copyright)",
              "gugik": "Podkład: mapa topograficzna © GUGiK (geoportal.gov.pl)"}
 
 
@@ -196,19 +213,75 @@ def _gugik(bbox, epsg, rozdz, postep, obszar=None) -> tuple[np.ndarray, float]:
     return np.asarray(wynik), rozdz
 
 
+def _bdot(bbox, epsg, mianownik, postep, obszar=None) -> tuple[np.ndarray, float]:
+    """BDOT10k z WMS Geoportalu. Piksel = rozdzielczość wydruku 600 dpi w skali planu
+    (1:10 000 -> ok. 0,42 m); parametr DPI mówi serwerowi, w jakiej skali rysować napisy i linie."""
+    xmin, ymin, xmax, ymax = bbox
+    rozdz = max(BDOT_MIN_PIKSEL, round(mianownik * 0.0254 / BDOT_DPI, 3))
+    W = int(math.ceil((xmax - xmin) / rozdz))
+    H = int(math.ceil((ymax - ymin) / rozdz))
+    if W * H > MAKS_PIKSELI:
+        k = math.sqrt(W * H / MAKS_PIKSELI)
+        rozdz *= k
+        W, H = int(math.ceil(W / k)), int(math.ceil(H / k))
+    dpi = max(1, round(mianownik * 0.0254 / rozdz))
+    wynik = Image.new("RGB", (W, H), "white")
+    kaf = BDOT_KAFEL
+    zad = [(c, r) for r in range(0, H, kaf) for c in range(0, W, kaf)]
+    if obszar is not None:
+        zad = [(c, r) for c, r in zad if box(
+            xmin + c * rozdz, ymax - (r + min(kaf, H - r)) * rozdz,
+            xmin + (c + min(kaf, W - c)) * rozdz, ymax - r * rozdz).intersects(obszar)]
+    sesja = requests.Session()
+    sesja.headers["User-Agent"] = USER_AGENT
+    for i, (c, r) in enumerate(zad, 1):
+        w, h = min(kaf, W - c), min(kaf, H - r)
+        bx0, by1 = xmin + c * rozdz, ymax - r * rozdz
+        bx1, by0 = bx0 + w * rozdz, by1 - h * rozdz
+        odp = None
+        for proba in range(3):
+            try:
+                odp = sesja.get(BDOT_WMS, timeout=180, params={
+                    "SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": "GetMap", "LAYERS": BDOT_WARSTWY,
+                    "STYLES": "", "SRS": f"EPSG:{epsg}", "BBOX": f"{bx0},{by0},{bx1},{by1}",
+                    "WIDTH": w, "HEIGHT": h, "FORMAT": "image/png", "DPI": dpi})
+                odp.raise_for_status()
+                if odp.headers.get("content-type", "").startswith("image"):
+                    break
+            except requests.RequestException:
+                if proba == 2:
+                    raise
+            time.sleep(2 * (proba + 1))
+        if odp is None or not odp.headers.get("content-type", "").startswith("image"):
+            raise RuntimeError("Usługa BDOT10k nie zwróciła obrazu.")
+        fragment = Image.open(io.BytesIO(odp.content)).convert("RGBA")
+        tlo = Image.new("RGBA", fragment.size, "white")
+        wynik.paste(Image.alpha_composite(tlo, fragment).convert("RGB"), (c, r))
+        if postep:
+            postep(i, len(zad))
+    return np.asarray(wynik), rozdz
+
+
 # ------------------------------------------------------------------ główna funkcja
 
 def pobierz(bbox, epsg: int, mianownik: int, plik_jpg: Path, szarosc: bool = False,
-            zrodlo: str = "osm", katalog_kafli: Path | None = None, postep=None,
+            zrodlo: str = "bdot10k", katalog_kafli: Path | None = None, postep=None,
             log=print, obszar=None) -> Podklad:
     """Pobiera podkład dla obwiedni bbox (xmin, ymin, xmax, ymax) w układzie EPSG projektu.
 
-    zrodlo: 'osm' (z automatycznym przejściem na GUGiK przy błędzie) lub 'gugik'.
+    zrodlo: 'bdot10k' (domyślnie) albo 'osm' - przy błędzie przejście na mapę topograficzną
+            GUGiK; 'gugik' - od razu mapa topograficzna.
     obszar: wielokąt (układ projektu) - pobierane są tylko kafle, które go przecinają;
             reszta obrazu pozostaje pusta (poza widokiem arkuszy).
     """
     uzyte = zrodlo
-    if zrodlo == "osm":
+    if zrodlo == "bdot10k":
+        try:
+            obraz, rozdz = _bdot(bbox, epsg, mianownik, postep, obszar)
+        except Exception as e:  # noqa: BLE001
+            log(f"BDOT10k niedostępny ({e}) - używam mapy topograficznej GUGiK.")
+            uzyte = "gugik"
+    elif zrodlo == "osm":
         try:
             obraz, rozdz = _osm(bbox, epsg, zoom_dla_skali(mianownik), katalog_kafli, postep,
                                 obszar)
@@ -222,7 +295,8 @@ def pobierz(bbox, epsg: int, mianownik: int, plik_jpg: Path, szarosc: bool = Fal
     if szarosc:
         img = img.convert("L")
     plik_jpg.parent.mkdir(parents=True, exist_ok=True)
-    img.save(plik_jpg, "JPEG", quality=88, optimize=True)
+    # BDOT10k: ostre linie i drobne napisy - wyższa jakość JPG, żeby nie rozmywać krawędzi
+    img.save(plik_jpg, "JPEG", quality=95 if uzyte == "bdot10k" else 88, optimize=True)
     xmin, _, _, ymax = bbox
     W, H = img.size
     # plik georeferencji (world file) - środek lewego górnego piksela

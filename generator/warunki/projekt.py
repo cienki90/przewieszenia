@@ -422,7 +422,7 @@ class Projekt:
 
     def zapisz_orientacje(self, wyjscie: Path, mianownik: int, szarosc: bool,
                           operator: dict | None, opracowal: str | None, data: str | None,
-                          zrodlo: str = "osm", trasa: bool = True, postep=None,
+                          zrodlo: str = "bdot10k", trasa: bool = True, postep=None,
                           log=print) -> list[ark.Arkusz]:
         """Oddzielny plik DXF z planem orientacyjnym: podkład, obrysy arkuszy z numerami,
         (opcjonalnie) trasa i układy papieru 0.A, 0.B, ... w skali 1:mianownik (A3)."""

@@ -117,7 +117,7 @@ class ZakladkaWT:
             ("rozb", True), ("upr", True), ("proj", True), ("szarosc", False), ("trasa_or", True),
             ("pdf_orient", False))}
         self.skala_or = tk.StringVar(value="10000")
-        self.zrodlo_or = tk.StringVar(value="osm")
+        self.zrodlo_or = tk.StringVar(value="bdot10k")
         self.wgs84 = tk.StringVar(value="pl2000")
         self.logo = tk.StringVar(value=app.ust.get("wt_logo") or BRAK_LOGO)
         self.katalog = tk.StringVar()
@@ -225,7 +225,7 @@ class ZakladkaWT:
         ttk.Label(r, text="skala 1:").pack(side="left")
         ttk.Combobox(r, textvariable=self.skala_or, values=("10000", "25000"), width=7, state="readonly").pack(side="left")
         ttk.Label(r, text="  podkład:").pack(side="left")
-        ttk.Combobox(r, textvariable=self.zrodlo_or, values=("osm", "gugik"), width=7, state="readonly").pack(side="left")
+        ttk.Combobox(r, textvariable=self.zrodlo_or, values=("bdot10k", "osm"), width=8, state="readonly").pack(side="left")
         for klucz, tekst in (("szarosc", "szarość"), ("trasa_or", "trasa na planie"), ("pdf_orient", "też PDF")):
             ttk.Checkbutton(r, text=tekst, variable=self.wyn[klucz]).pack(side="left", padx=(10, 0))
         r = ttk.Frame(box)
