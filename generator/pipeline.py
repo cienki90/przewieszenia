@@ -541,7 +541,8 @@ def _uruchom_kroki(opcje: Opcje) -> Wynik:
                     plan_slupow = plan
                 if plan_slupow:                       # WT daje nazwy tylko przy planie ze słupami
                     _sprawdz_zakres_wt(plan_slupow, opcje, sprawdzone_wt)
-                r = _krok_orientacje(szablon, wyj["orientacje"], opcje, plan_slupow)
+                r = _krok_orientacje(szablon, wyj["orientacje"], opcje, plan_slupow,
+                                     plan_pzt=plan if plan and plan.lower().endswith(".dxf") else None)
             elif krok == "pzt":
                 _sprawdz_zakres_wt(plan, opcje, sprawdzone_wt)
                 r = _krok_pzt(plan, wyj["pzt"], opcje)
@@ -747,12 +748,14 @@ def _nazwy_csv_z_wt(plan_slupow: str, wt_plik: str, wyjscie_dir: str, log=print)
     return sciezka
 
 
-def _krok_orientacje(szablon: str, wyjscie_dir: str, opcje: Opcje, plan_slupow=None) -> WynikKroku:
+def _krok_orientacje(szablon: str, wyjscie_dir: str, opcje: Opcje, plan_slupow=None,
+                     plan_pzt=None) -> WynikKroku:
     """Rysunki stałe (orientacje): dla każdej stacji trafo z szablonu - osobny plan DXF + zestawienie.
 
     szablon       - szablon rysunków stałych (odnośniki 'STACJA TRAFO' + obrysy !trafo),
     plan_slupow   - opcjonalny plan ze słupami: miejscowości ustalane z geokodowania słupów
-                    i wiązane z szablonem po NUMERZE stacji trafo."""
+                    i wiązane z szablonem po NUMERZE stacji trafo,
+    plan_pzt      - plan tras: na planach stacji rysowane są zakresy i numery arkuszy PZT."""
     os.makedirs(wyjscie_dir, exist_ok=True)
     argv = [szablon, "--wyniki", wyjscie_dir, "--bez-pytania"]
     if not opcje.orient_podklad:
@@ -761,6 +764,12 @@ def _krok_orientacje(szablon: str, wyjscie_dir: str, opcje: Opcje, plan_slupow=N
         argv += ["--plan-slupow", plan_slupow]
     if opcje.orient_zasiegi:
         argv += ["--zasiegi", opcje.orient_zasiegi]          # szablon bez stacji - zasięgi z pliku PZT
+    if plan_pzt:                                             # zakresy i numery arkuszy PZT na planach
+        argv += ["--arkusze-pzt", plan_pzt, "--pzt-zaklad", str(opcje.pzt_zaklad)]
+        if opcje.pzt_wzorzec:
+            argv += ["--pzt-wzorzec", opcje.pzt_wzorzec]
+        if opcje.pzt_uklad:
+            argv += ["--pzt-uklad", opcje.pzt_uklad]
     # miejscowości z Warunków Technicznych (WT) - nadrzędne źródło nazw, spójne z PZT/opisami
     nazwy_csv = None
     if opcje.wt_plik and plan_slupow:
