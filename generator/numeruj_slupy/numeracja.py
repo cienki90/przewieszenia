@@ -132,6 +132,25 @@ def _obwod_bfs(model, start, dozwolone, blokady):
     return grupa
 
 
+# Dwa kierunki „prawie na wprost” (różnica kątów skrętu poniżej progu) - geometria nie
+# rozstrzyga, więc magistralą zostaje gałąź z większą liczbą słupów. Bez tego krótki odcinek
+# (np. jeden słup obok) przejmował numerację, a dalsza linia dostawała numery boczne x.1, x.2…
+PROG_KATA_MAGISTRALI = math.radians(15.0)
+
+
+def _slupow_galezi(model, od, pierwszy, dozwolone, zajete):
+    """Liczba słupów osiągalnych od `pierwszy` bez cofania się przez `od` (bez już ponumerowanych)."""
+    widziane = {od, pierwszy}
+    kol = collections.deque([pierwszy])
+    while kol:
+        i = kol.popleft()
+        for j in model.polaczenia[i]:
+            if j in dozwolone and j not in widziane and j not in zajete:
+                widziane.add(j)
+                kol.append(j)
+    return len(widziane) - 1
+
+
 def _dlugosc_galezi(model, od, pierwszy, dozwolone):
     """Długość gałęzi zaczynającej się krawędzią od->pierwszy, idąc w głąb (zawsze do
     najdalszego kolejnego sąsiada). Służy do wyboru kierunku magistrali bez markera '2'."""
@@ -190,7 +209,15 @@ def nadaj_numery_obwod(model, start, obwod_ids, slup2=None, w_glab=False):
         else:
             # magistrala = gałąź najbardziej "na wprost" (najmniejszy kąt skrętu) - reguła
             # dla obwodów z markerami/opisem (walidacja zofinin - PZT: 135/135)
-            dzieci.sort(key=lambda j: _kat_skretu(v_wej, _wektor(slupy[i]['p'], slupy[j]['p'])))
+            kat = {j: _kat_skretu(v_wej, _wektor(slupy[i]['p'], slupy[j]['p'])) for j in dzieci}
+            dzieci.sort(key=kat.get)
+            if len(dzieci) > 1:
+                bliskie = [j for j in dzieci if kat[j] - kat[dzieci[0]] < PROG_KATA_MAGISTRALI]
+                if len(bliskie) > 1:
+                    ile = {j: _slupow_galezi(model, i, j, obwod_ids, numery) for j in bliskie}
+                    glowny = max(bliskie, key=lambda j: (ile[j], -kat[j]))
+                    dzieci.remove(glowny)
+                    dzieci.insert(0, glowny)
         glowny = dzieci[0]
         boczne = dzieci[1:]
         # boczne odgałęzienia numerujemy OD LEWEJ STRONY magistrali (CCW)
