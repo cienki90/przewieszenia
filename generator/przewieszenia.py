@@ -99,7 +99,8 @@ def zweryfikuj_stacje(lista, mapa, ostrzezenia):
     for z in lista:
         st_l = _stacja_slupa(mapa, z.slup_l.x, z.slup_l.y)
         st_p = _stacja_slupa(mapa, z.slup_p.x, z.slup_p.y)
-        kandydaci = {s for s in (st_l, st_p) if s}
+        # „nieznana” / „obszar_N” to nazwy zastępcze zestawienia (rysunek bez stacji) - nie stacje
+        kandydaci = {s for s in (st_l, st_p) if s and s.lower() != "nieznana" and not s.lower().startswith("obszar_")}
         if not kandydaci:
             continue
         obecna = _norm_stacja(z.obwody[0][0]) if z.obwody else ""
@@ -205,10 +206,14 @@ def main(argv=None):
                     help="nie sprawdzaj po numeracji stacji trafo na podstawie zestawienia")
     ap.add_argument("--bez-ramki", action="store_true",
                     help="nie rysuj ramki okalającej rzutnię na arkuszach wynikowych")
+    ap.add_argument("--plan-oryginalny", default=None,
+                    help="oryginalny plik planu (np. DWG zamieniony na tymczasowy DXF) - obok niego są "
+                         "<plan>_opisy.csv i <plan>_adresy.json")
     a = ap.parse_args(argv)
 
+    obok = os.path.splitext(a.plan_oryginalny or a.plan)[0]     # pliki pomocnicze obok ORYGINALNEGO planu
     wynik = a.wynik or os.path.splitext(a.plan)[0] + " wynik.dxf"
-    opisy_path = a.opisy or os.path.splitext(a.plan)[0] + "_opisy.csv"
+    opisy_path = a.opisy or obok + "_opisy.csv"
     kontrola_path = a.kontrola or os.path.splitext(a.plan)[0] + " - kontrola.dxf"
     plan_mod.WARSTWA_PRZEWIESZEN = a.warstwa
     plan_mod.WARSTWA_TRASY = a.warstwa_trasy
@@ -242,7 +247,7 @@ def main(argv=None):
     if a.adresy.strip().lower() not in ("", "brak", "nie", "0"):
         # wspólna pamięć adresów programu + dawny plik pamięci obok planu (tylko odczyt)
         G = Geokoder(zrodla=a.adresy.lower().split(","),
-                     dodatkowe_pamieci=[os.path.splitext(a.plan)[0] + "_adresy.json"])
+                     dodatkowe_pamieci=[obok + "_adresy.json"])
     # miejscowość i ulica z warunków technicznych: słup WT w miejscu słupa przęsła (do TOL_WT m)
     adres_wt = None
     if a.wt:

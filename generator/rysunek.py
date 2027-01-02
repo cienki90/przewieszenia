@@ -51,6 +51,15 @@ class Rysunek:
         self.encje.append(("TEXT", dict(p=(u, v), h=h, txt=txt, align=align, **kw)))
 
 
+def _opis_stacji(st) -> str:
+    """Stacja do tytułu rysunku - pusta, gdy nieustalona („ST ?”, „ST nieznana”, „ST obszar_N”)."""
+    s = (st or "").strip()
+    reszta = s[3:].strip().lower() if s.upper().startswith("ST ") else s.lower()
+    if not reszta or reszta in ("?", "nieznana") or reszta.startswith("obszar_"):
+        return ""
+    return s
+
+
 def szer_tekstu(txt: str, h: float) -> float:
     """Przybliżona szerokość tekstu czcionką Arial."""
     waskie = sum(ch in "ilj.,:;!|'1/ -()rtfI" for ch in txt)
@@ -150,11 +159,13 @@ def zbuduj(d: Dane) -> Rysunek:
     if len(d.obwody) <= 1:
         for st, ob in d.obwody:
             R.tekst(w / 2, y, 0.3, ob, align=1)
-            R.tekst(w / 2, y + 0.56, 0.3, st, align=1)
+            if _opis_stacji(st):
+                R.tekst(w / 2, y + 0.56, 0.3, _opis_stacji(st), align=1)
     else:
         for (st, ob), u in zip(d.obwody, (0.0, w)):
             R.tekst(u, y, 0.3, ob, align=1)
-            R.tekst(u, y + 0.56, 0.3, st, align=1)
+            if _opis_stacji(st):
+                R.tekst(u, y + 0.56, 0.3, _opis_stacji(st), align=1)
     yt = y + 1.23
     if d.ulica:
         R.tekst(w / 2, yt, 0.6, d.ulica, align=1)

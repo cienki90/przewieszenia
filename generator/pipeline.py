@@ -52,6 +52,7 @@ MODULY_CLI = tuple(k for k in KROKI if k != "ppw_renumer")
 class Opcje:
     """Ustawienia uruchomienia łańcucha."""
     plan: str                                   # plik planu DXF (wejście)
+    plan_oryginalny: str | None = None          # plan DWG, gdy `plan` to jego tymczasowy DXF
     katalog: str | None = None                  # katalog zapisu (domyślnie obok planu)
     kroki: tuple = KROKI                         # które kroki wykonać
     # przewieszenia
@@ -379,6 +380,8 @@ def uruchom(opcje: Opcje) -> Wynik:
     start = time.time() - 2                              # zapas na rozdzielczość czasu plików
     try:
         zmiany = {n: wejscia.dxf(getattr(opcje, n)) for n in POLA_RYSUNKOW}
+        if opcje.plan and zmiany.get("plan") != opcje.plan:
+            zmiany["plan_oryginalny"] = opcje.plan          # CSV opisów / adresy obok oryginału
         # katalog wyników - jak dla oryginalnego pliku DWG (nie katalogu tymczasowego)
         if not opcje.katalog:
             for n in ("plan", "ppw_renumer_dxf"):
@@ -626,6 +629,8 @@ def _krok_przewieszenia(plan: str, wyjscie: str, opcje: Opcje) -> WynikKroku:
                             _bazowa_nazwa(plan) + " - kontrola.dxf")
     argv = [plan, "-o", wyjscie, "--adresy", opcje.adresy, "--obrot-od", str(opcje.obrot_od),
             "--kontrola", kontrola]
+    if opcje.plan_oryginalny and os.path.abspath(plan) == os.path.abspath(opcje.plan or ""):
+        argv += ["--plan-oryginalny", opcje.plan_oryginalny]
     if opcje.zostaw_puste_arkusze:
         argv.append("--zostaw-puste-arkusze")
     if opcje.nazwy_plik and os.path.isfile(opcje.nazwy_plik):
