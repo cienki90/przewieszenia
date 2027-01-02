@@ -108,6 +108,23 @@ def klucz_sortowania(n):
     return (0, k) if k is not None else (1, (n or "",))
 
 
+ODL_BLIZNIACZY = 1.5     # [m] symbole słupów bliżej siebie = jeden słup bliźniaczy (osobne słupy stoją dalej)
+
+
+def _polacz_blizniacze(slupy):
+    """Słup bliźniaczy rysowany jest dwoma symbolami obok siebie (ok. 1 m) - liczymy go jako JEDEN
+    słup w środku pary (jeden numer, typ i przęsła). [(x, y, blok)] -> [(x, y, blok)]."""
+    out = []
+    for x, y, b in slupy:
+        j = next((k for k, u in enumerate(out) if u[3] == 1 and math.dist((x, y), u[:2]) < ODL_BLIZNIACZY), None)
+        if j is None:
+            out.append((x, y, b, 1))
+        else:
+            ux, uy, ub, _ = out[j]
+            out[j] = ((ux + x) / 2, (uy + y) / 2, ub, 2)
+    return [(x, y, b) for x, y, b, _ in out]
+
+
 def _numery_slupow(E):
     """[(numer, x, y)] - numery słupów z warstw „_numery…”: TEXT i MTEXT (ręcznie poprawiane rysunki
     mają numery jako MTEXT). Punkt: dla TEXT wyrównanego - punkt wyrównania (kod 11), dla MTEXT -
@@ -156,6 +173,7 @@ class Plan:
         for x, y, b in slupy:
             if all(math.dist((x, y), (u[0], u[1])) > 0.05 for u in uniq):
                 uniq.append((x, y, b))
+        uniq = _polacz_blizniacze(uniq)
         self.slupy = [Slup(i, x, y, b) for i, (x, y, b) in enumerate(uniq)]
         numery = _numery_slupow(E)
         # znaczniki przewieszeń: okręgi oraz kreski (LINE / LWPOLYLINE) przecinające przęsło

@@ -23,3 +23,21 @@ def test_numery_mtext_bez_stacji(tmp_path):
     p = Plan(str(tmp_path / "p.dxf"))
     assert sorted((s.x, s.numer) for s in p.slupy) == [(0, "1"), (40, "2"), (80, "3"), (120, "4")]
     assert not p.obszary and not p.ostrzezenia
+
+
+def test_slup_blizniaczy_jeden_numer(tmp_path):
+    """Dwa symbole ~1 m od siebie = słup bliźniaczy: jeden słup, jeden numer; słupy 4 m od siebie - osobne."""
+    doc = ezdxf.new()
+    doc.blocks.new("E").add_circle((0, 0), 0.5)
+    msp = doc.modelspace()
+    for x, y in ((0, 0), (0.6, -0.77), (40, 0), (44, 0)):
+        msp.add_blockref("E", (x, y), dxfattribs={"layer": "_MM slupy"})
+    for n, x in (("87", 0), ("88", 40), ("89", 44)):
+        msp.add_mtext(n, dxfattribs={"layer": "_numery"}).set_location((x + 3.5, 3.0), attachment_point=5)
+    msp.add_lwpolyline([(0.3, -0.38), (40, 0), (44, 0)], dxfattribs={"layer": "!tele"})
+    doc.saveas(tmp_path / "p.dxf")
+    p = Plan(str(tmp_path / "p.dxf"))
+    assert sorted(s.numer for s in p.slupy) == ["87", "88", "89"]
+    assert not p.ostrzezenia
+    pary = {frozenset((p.slupy[z.a].numer, p.slupy[z.b].numer)) for z in p.przesla}
+    assert pary == {frozenset(("87", "88")), frozenset(("88", "89"))}
