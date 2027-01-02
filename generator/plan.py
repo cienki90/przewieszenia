@@ -108,6 +108,26 @@ def klucz_sortowania(n):
     return (0, k) if k is not None else (1, (n or "",))
 
 
+def _numery_slupow(E):
+    """[(numer, x, y)] - numery słupów z warstw „_numery…”: TEXT i MTEXT (ręcznie poprawiane rysunki
+    mają numery jako MTEXT). Punkt: dla TEXT wyrównanego - punkt wyrównania (kod 11), dla MTEXT -
+    punkt wstawienia (zwykle środek napisu)."""
+    out = []
+    for t, d in E:
+        if t not in ("TEXT", "MTEXT") or not _warstwa_numerow(get(d, 8)):
+            continue
+        if t == "TEXT":
+            txt = (get(d, 1) or "").strip()
+            wyr = int(get(d, 72, "0") or 0) or int(get(d, 73, "0") or 0)
+            x, y = (getf(d, 11), getf(d, 21)) if wyr and get(d, 11) is not None else (getf(d, 10), getf(d, 20))
+        else:
+            txt = mtext_plain("".join(v for k, v in d if k == 3) + (get(d, 1) or "")).strip()
+            x, y = getf(d, 10), getf(d, 20)
+        if txt:
+            out.append((txt, x, y))
+    return out
+
+
 class Plan:
     def __init__(self, path: str, tol_slup: float = 2.0, max_odl_stacji: float = 150.0):
         secs = dict(split_sections(read_tags(path)))
@@ -137,8 +157,7 @@ class Plan:
             if all(math.dist((x, y), (u[0], u[1])) > 0.05 for u in uniq):
                 uniq.append((x, y, b))
         self.slupy = [Slup(i, x, y, b) for i, (x, y, b) in enumerate(uniq)]
-        numery = [(get(d, 1).strip(), getf(d, 10), getf(d, 20)) for t, d in E
-                  if t == "TEXT" and _warstwa_numerow(get(d, 8)) and (get(d, 1) or "").strip()]
+        numery = _numery_slupow(E)
         # znaczniki przewieszeń: okręgi oraz kreski (LINE / LWPOLYLINE) przecinające przęsło
         self.znaczniki = []
         for t, d in E:
@@ -271,6 +290,14 @@ class Plan:
                             zmiana = True
         for i, j in przyp.items():
             self.slupy[i].numer = numery[j][0]
+        if przyp:
+            for s in self.slupy:
+                if s.numer:
+                    continue
+                blisko = min((o for o in self.slupy if o.numer), key=lambda o: math.dist((s.x, s.y), (o.x, o.y)))
+                d = math.dist((s.x, s.y), (blisko.x, blisko.y))
+                opis = f" - {d:.1f} m od słupa {blisko.numer} (zdublowany symbol?)" if d < 3 else ""
+                self.ostrzezenia.append(f"Słup bez numeru ({s.blok}) w punkcie {s.x:.2f}, {s.y:.2f}{opis}")
 
     def _przypisz_typy(self, mls, tol=2.0):
         groty = []
