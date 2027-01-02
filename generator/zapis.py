@@ -6,14 +6,15 @@ a następnie dopisywane są nowe encje z nowymi uchwytami (handle).
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from decimal import ROUND_HALF_UP, Decimal
 
 try:
     from .dxfio import fmt, get, getf, join_entities, read_tags, split_entities, split_sections, write_tags
-    from .rysunek import Rysunek
+    from .rysunek import Rysunek, szer_tekstu
 except ImportError:
     from dxfio import fmt, get, getf, join_entities, read_tags, split_entities, split_sections, write_tags
-    from rysunek import Rysunek
+    from rysunek import Rysunek, szer_tekstu
 
 MODEL = "*Model_Space"
 
@@ -41,6 +42,24 @@ def _bez_reaktorow(d):
             continue
         out.append((c, v))
     return out
+
+
+
+@lru_cache(maxsize=1)
+def _czcionka_arial():
+    try:
+        from ezdxf.fonts import fonts
+        return fonts.make_font("arial.ttf", 1.0)
+    except Exception:  # noqa: BLE001 - brak ezdxf/czcionki: przybliżenie
+        return None
+
+
+def _szerokosc_tekstu(txt: str, h: float) -> float:
+    """Szerokość tekstu czcionką Arial o wysokości h (wysokość wersalików, jak w CAD)."""
+    f = _czcionka_arial()
+    if f is None:
+        return szer_tekstu(txt, h)
+    return f.text_width(txt) * h
 
 
 class Wyjscie:
@@ -333,6 +352,13 @@ class Wyjscie:
             if rot:
                 tags.append((50, fmt(rot)))
             if al:
+                # punkt wstawienia (10/20) = początek tekstu; GstarCAD po konwersji DWG rysuje od niego,
+                # więc musi być przesunięty o szerokość tekstu (połowę dla środka) względem wyrównania
+                off = _szerokosc_tekstu(e["txt"], e["h"]) * (0.5 if al in (1, 4) else 1.0 if al == 2 else 0.0)
+                a = math.radians(rot or 0.0)
+                x0, y0 = x - off * math.cos(a), y - off * math.sin(a)
+                tags[tags.index((10, fmt(x)))] = (10, fmt(x0))
+                tags[tags.index((20, fmt(y)))] = (20, fmt(y0))
                 tags += [(72, f"{al:>6}"), (11, fmt(x)), (21, fmt(y)), (31, "0.0")]
             tags.append((100, "AcDbText"))
             pts = [(x, y)]
